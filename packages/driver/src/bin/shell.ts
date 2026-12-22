@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
-import { type AgentPid, CHECKOUT_ENV, ControlMessage, REPORT_SOCKET_ENV, type ReportReply, SCREENSHOTS_ENV, screenshotDir, type TurnAuth, type TurnInput, type TurnPaths } from "../protocol";
+import { type AgentPid, CHECKOUT_ENV, ControlMessage, MCP_TOKEN_ENV, MCP_URL_ENV, mcpServerUrl, REPORT_SOCKET_ENV, type ReportReply, SCREENSHOTS_ENV, screenshotDir, type TurnAuth, type TurnInput, type TurnPaths } from "../protocol";
 import { AcpConnection } from "./acp";
 import type { AuthOf, HarnessProfile } from "./harness";
-import { type DriverFinished, type DriverInput, type DriverOutput, type DriverState, driverStep, initialDriverState, type ReportConnectionId } from "./core";
+import { type DriverFinished, type DriverInput, type DriverOutput, type DriverState, driverStep, initialDriverState, type McpServer, type ReportConnectionId } from "./core";
 import type { LogWriter } from "./log";
 import { type AgentLimits, agentLimits, prlimitArgs, TURN_LIMITS } from "./limits";
 import { agentTasks, killAgentProcesses, stopAgent } from "./processes";
@@ -25,6 +25,7 @@ export interface DriverRun {
   profile: HarnessProfile;
   credsRoot: string;
   reportMcp: string;
+  mcpBridge: string;
   user: AgentUser | null;
   /** For the reducer's fixtures. */
   record: boolean;
@@ -35,6 +36,18 @@ const CONTROL_POLL_MS = 500;
 const CONTROL_PARSE_GRACE_MS = 5_000;
 const TERM_GRACE_MS = 2_000;
 const TASK_POLL_MS = 1_000;
+
+/** One stdio bridge per server, named for it, so the agent sees each server's tools under the owner's name for it. */
+export const ownerMcpServers = (input: TurnInput, bridge: string): McpServer[] =>
+  (input.mcp?.servers ?? []).map((server) => ({
+    name: server,
+    command: "node",
+    args: [bridge],
+    env: [
+      { name: MCP_URL_ENV, value: mcpServerUrl(input.mcp!.base_url, server) },
+      { name: MCP_TOKEN_ENV, value: input.mcp!.token },
+    ],
+  }));
 
 export async function runDriver(run: DriverRun): Promise<void> {
   const { paths, input, log, profile, user } = run;
@@ -165,7 +178,7 @@ export async function runDriver(run: DriverRun): Promise<void> {
     for (const message of controls.poll(Date.now(), (name, error) => dispatch({ kind: "control.rejected", name, error }))) dispatch({ kind: "control", message, now: Date.now() });
   }, CONTROL_POLL_MS);
 
-  dispatch({ kind: "boot", input, profile, mcp: { name: "factory", command: "node", args: [run.reportMcp], env: [{ name: REPORT_SOCKET_ENV, value: paths.socket }, { name: CHECKOUT_ENV, value: input.cwd }, ...screenshotsEnv] }, now: Date.now() });
+  dispatch({ kind: "boot", input, profile, ownerMcp: ownerMcpServers(input, run.mcpBridge), mcp: { name: "factory", command: "node", args: [run.reportMcp], env: [{ name: REPORT_SOCKET_ENV, value: paths.socket }, { name: CHECKOUT_ENV, value: input.cwd }, ...screenshotsEnv] }, now: Date.now() });
 
   const last = await finished;
   clearInterval(ticker);

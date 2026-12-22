@@ -26,6 +26,28 @@ export { createDatabase, type Database, type Db, type Queryable, type Tx } from 
 export { repairBoardFacts } from "./board-facts";
 export { checkRebuild, type Projection, ProjectionError, PROJECTIONS, rebuild } from "./projections";
 export { admitLlmCall, closeLlmAccess, type LlmAdmission, type LlmCallEnd, type LlmCallRequest, type LlmCallResult, type LlmRefusal, llmTurnRefusal, llmTurnToken, settleLlmCall, turnOfLlmToken } from "./llm";
+export {
+  admitMcpCall,
+  deleteMcpServer,
+  enabledMcpServerNames,
+  listMcpServers,
+  type McpAdmission,
+  type McpCallEnd,
+  type McpCallLimits,
+  type McpCallRequest,
+  type McpRefusal,
+  type McpServerDraft,
+  type McpServerInfo,
+  type McpUpstream,
+  mcpTurnToken,
+  openMcpUpstream,
+  resealMcpServers,
+  saveMcpServer,
+  type SaveMcpServerResult,
+  setMcpServerEnabled,
+  settleMcpCall,
+  turnOfMcpToken,
+} from "./mcp";
 export { type LogEvent, readJob, readStream, streamHead } from "./read";
 export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
 export { listRepoRecipes, loadPinnedRecipe, loadRepoRecipe, noRecipeReadHolds, recipeHashOf, recordRecipeRead, type RepoRecipe, unreadRecipeRepos } from "./recipes";

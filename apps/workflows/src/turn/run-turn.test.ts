@@ -1,5 +1,5 @@
-import { actorOf, BaseSnapshotBuildId, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
-import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
+import { actorOf, BaseSnapshotBuildId, McpServerName, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
+import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, mcpTurnToken, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { type DriverBundle, loadDriverBundle, spentAuth, StoredTurnInput, TurnInput, turnPaths } from "@factory/driver/host";
 import { turnRequested } from "@factory/events";
@@ -1304,6 +1304,22 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
       FACTORY_WORKSPACE_ROOT: `${api.root}/workspace`,
       FACTORY_CREDS_ROOT: `${api.root}/factory/creds`,
     });
+
+    test(
+      "a turn is handed the MCP servers that are on when it starts, with a token of its own; with none on, its input names no gateway",
+      async () => {
+        const mcp = (servers: string[]) => ({ baseUrl: "https://factory.test/api/mcp", tokenFor: (turn: TurnId) => mcpTurnToken(LLM_KEY, turn), servers: async () => servers.map((name) => McpServerName.parse(name)) });
+        const withServers = await scenario({ mcp: mcp(["docs", "linear"]) });
+        expect((await runTurn(withServers.deps, withServers.claimed.turn, run("trn-mcp1"))).outcome).toBe("done");
+        const stored = inputOf(withServers.claimed.turn);
+        expect(stored.mcp, "the driver took the token").toEqual({ base_url: "https://factory.test/api/mcp", token: null, servers: [McpServerName.parse("docs"), McpServerName.parse("linear")] });
+        expect(readFileSync(turnPaths(`${api.root}/factory`, withServers.claimed.turn).input, "utf8")).not.toContain(mcpTurnToken(LLM_KEY, withServers.claimed.turn));
+        const without = await scenario({ mcp: mcp([]) });
+        expect((await runTurn(without.deps, without.claimed.turn, run("trn-mcp2"))).outcome).toBe("done");
+        expect(inputOf(without.claimed.turn).mcp).toBeUndefined();
+      },
+      TIMEOUT,
+    );
 
     test(
       "a reactor turn uses the job's model, and a turn that asks for its own model keeps it",

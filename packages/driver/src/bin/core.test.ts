@@ -305,6 +305,18 @@ describe("the session's _meta", () => {
     expect(h.requests("session/new")[0]?.params).toEqual({ cwd: INPUT.cwd, mcpServers: [MCP], _meta: CLAUDE_WITH_SKILLS.sessionMeta });
   });
 
+  test("the owner's MCP servers follow the report server in session/new and in session/load", () => {
+    const linear: McpServer = { name: "linear", command: "node", args: ["/opt/factory/driver/x/mcp-bridge.mjs"], env: [{ name: "FACTORY_MCP_URL", value: "https://factory.test/api/mcp/linear" }] };
+    const fresh = new Harness();
+    fresh.feed({ kind: "boot", input: INPUT, profile: CLAUDE, mcp: MCP, ownerMcp: [linear], now: 0 });
+    fresh.feed({ kind: "acp.response", request: 0, result: { agentCapabilities: { loadSession: true } } });
+    expect((fresh.requests("session/new")[0]?.params as { mcpServers: McpServer[] }).mcpServers).toEqual([MCP, linear]);
+    const resumed = new Harness();
+    resumed.feed({ kind: "boot", input: { ...INPUT, resume: { session_id: "old" } }, profile: CLAUDE, mcp: MCP, ownerMcp: [linear], now: 0 });
+    resumed.feed({ kind: "acp.response", request: 0, result: { agentCapabilities: { loadSession: true } } });
+    expect((resumed.requests("session/load")[0]?.params as { mcpServers: McpServer[] }).mcpServers).toEqual([MCP, linear]);
+  });
+
   test("Claude's session/load carries the same _meta, since a loaded session builds its options afresh", () => {
     const h = new Harness();
     h.feed({ kind: "boot", input: { ...INPUT, resume: { session_id: "old" } }, profile: CLAUDE_WITH_SKILLS, mcp: MCP, now: 0 });

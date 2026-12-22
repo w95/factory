@@ -13,7 +13,7 @@ This directory is the maintained source for verifying the dashboard's user-facin
 
 - Navigate with paths relative to `VERIFY_BASE_URL`. Encode job ids with `encodeURIComponent`, because they contain a colon.
 - Use roles and accessible names, as each feature file lists them. Run `bun .claude/skills/verify/scripts/drive.ts <path>` to read the live ARIA tree when a name has changed.
-- The sidebar is the `complementary` landmark named `Sidebar`, so scope a nav link with `getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name })`. Each page's footer band ends in the `Runs on Render` link (`Render` alone below the `sm` breakpoint) with Render's mark, which opens render.com in a new tab. Each page's header band is the `banner`, and its content is `main#content`, the target of the `Skip to content` link that is the first Tab stop. Below the `md` breakpoint it moves into a sheet that `Open navigation` opens. `Sign out` and `Account` (`/settings/account`) sit in the menu that the `Account menu for <login>` button opens. The `Inbox` link is named `Inbox, N need you` while N is above 0, and shows N as a blue number (`[data-inbox-badge]`); the collapsed rail shows a dot instead, with `Inbox · N` in its tooltip. While setup is unfinished the collapsed rail also dots the `Setup` link, named `Setup, D of T done`. Settings pages scope their section links with `getByRole("navigation", { name: "Settings sections" })`.
+- The sidebar is the `complementary` landmark named `Sidebar`, so scope a nav link with `getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name })`.
 - Wait on visible text or a role, not on a fixed delay. A turn on the default fixture takes about 30 s at 400 ms per frame.
 - Pair each UI proof with a read through `scripts/db.sh`.
 
@@ -44,6 +44,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Connections](./connections.md) covers the Harnesses settings page (`/settings/harnesses`) for harness credentials.
 - [Repositories](./repositories.md) covers adding, disabling and enabling repositories, each repository's policy (autonomy, cap, default harness), the recipe read from each repository's main, and the webhook that disables a repository the GitHub App lost.
 - [Workspace settings](./settings.md) covers the Settings area and its section nav, the General section on `/settings`, the `settings` row and its `settings.changed` facts, the New job form's preset and the member's 404.
+- [MCP servers](./mcp-servers.md) covers the MCP servers settings page (`/settings/mcp`), the gateway at `/api/mcp/<server>`, the turn input's `mcp` field and the `mcp_calls` ledger.
 - [Spend](./spend.md) covers the model spend, tokens and not metered per turn, and the sandbox compute estimate, on the board card and the job page, and the `/spend` page by agent, model and repository.
 - [Jobs list](./jobs-list.md) covers the `/jobs` list grouped by stage, its filters in the URL, its pages, the job side panel and its keys, and `jobs.claimed_at`.
 - [Base snapshot](./base-snapshot.md) covers the owner's base sandbox snapshot row on `/health` and its `Build again` button.

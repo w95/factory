@@ -18,6 +18,7 @@ describe("goToItems", () => {
       "/setup",
       "/jobs?view=board",
       "/settings/harnesses",
+      "/settings/mcp",
       "/settings/members",
       "/settings/integrations",
       "/settings/account",

@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { createConnection } from "node:net";
 import { basename, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { AgentPid, CHECKOUT_ENV, REPORT_SOCKET_ENV, type ReportReply, fingerprintOf, SCREENSHOTS_ENV, StartResult, StoredTurnInput, TurnInput, type TurnPaths } from "../protocol";
+import { AgentPid, CHECKOUT_ENV, MCP_TOKEN_ENV, MCP_URL_ENV, REPORT_SOCKET_ENV, type ReportReply, fingerprintOf, SCREENSHOTS_ENV, StartResult, StoredTurnInput, TurnInput, type TurnPaths } from "../protocol";
 import { alive, CLAIMER, type DriverRoot, driverRoot, ENV_AGENT, FIXTURE_LLM_TOKEN, HOSTILE_AGENT, LEAKY_AGENT, runDriverCommand, STUBBORN_AGENT } from "./fixtures/root";
 import { TURN_LIMITS } from "./limits";
 import { LogWriter } from "./log";
@@ -476,5 +476,36 @@ describe("the agent's model access", () => {
     if (handed.auth.kind === "proxy") expect(StoredTurnInput.parse(JSON.parse(stored)).auth).toEqual({ kind: "spent", was: "proxy", secrets: [fingerprintOf(handed.auth.token)], login_sha256: null });
     expect(statSync(paths.input).mode & 0o777).toBe(0o600);
     expect(readdirSync(paths.dir).filter((name) => name.startsWith("input.json."))).toEqual([]);
+  });
+});
+
+describe("the owner's MCP servers", () => {
+  const MCP_TOKEN = `smt1.dHVybg.${"B".repeat(43)}`;
+
+  test("each server reaches the agent as a bridge to the gateway with the turn's token, which input.json then no longer holds", async () => {
+    const { turn, paths } = root.turn(true);
+    const handed = { ...(JSON.parse(readFileSync(paths.input, "utf8")) as object), mcp: { base_url: "https://factory.test/api/mcp", token: MCP_TOKEN, servers: ["linear", "docs"] } };
+    writeFileSync(paths.input, JSON.stringify(TurnInput.parse(handed)));
+    const envFile = `${paths.dir}/agent.env`;
+    const env = { FACTORY_AGENT_COMMAND: JSON.stringify(["bun", ENV_AGENT, envFile]), FACTORY_AGENT_USER: "", FACTORY_WORKSPACE_ROOT: root.workspace };
+    expect(StartResult.parse(JSON.parse((await runDriverCommand(root, ["start", turn], env)).stdout)).kind).toBe("started");
+    await waitFor(() => existsSync(`${envFile}.mcp`) && Bun.file(`${envFile}.mcp`).size > 0);
+    const servers = JSON.parse(readFileSync(`${envFile}.mcp`, "utf8")) as { name: string; command: string; args: string[]; env: { name: string; value: string }[] }[];
+    expect(servers.map((server) => server.name)).toEqual(["factory", "linear", "docs"]);
+    expect(servers.slice(1)).toEqual(
+      ["linear", "docs"].map((name) => ({
+        name,
+        command: "node",
+        args: [root.bundle.mcpBridge],
+        env: [
+          { name: MCP_URL_ENV, value: `https://factory.test/api/mcp/${name}` },
+          { name: MCP_TOKEN_ENV, value: MCP_TOKEN },
+        ],
+      })),
+    );
+    const stored = readFileSync(paths.input, "utf8");
+    expect(stored).not.toContain(MCP_TOKEN);
+    expect(StoredTurnInput.parse(JSON.parse(stored)).mcp as unknown).toEqual({ base_url: "https://factory.test/api/mcp", token: null, servers: ["linear", "docs"] });
+    expect(readFileSync(paths.log, "utf8"), "the event log never carries the token").not.toContain(MCP_TOKEN);
   });
 });

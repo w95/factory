@@ -1,6 +1,6 @@
 import { nextTurnStep, openPrKey, type SandboxId, type TaskAttempt, TURN_DEADLINE_MS, type TurnId, type TurnOutcome, turnPrompt, type TurnProgress, type TurnStep } from "@factory/core";
 import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadPrHandoff, loadRepoRecipe, loadTurnProgress, recordPrResult, recordTurnFact, stopRequested, turnCostUsd } from "@factory/db";
-import { driverHost, type TurnAuth, type TurnInputFields, turnInputIssue } from "@factory/driver/host";
+import { driverHost, type TurnAuth, type TurnInputFields, turnInputIssue, type TurnMcp } from "@factory/driver/host";
 import { classify, type Failure } from "../failure";
 import type { OpenPrInput } from "../pr/open-pr";
 import { jobPolicy, recordSignIn, turnCredential, writeBackLogin } from "./connection";
@@ -80,7 +80,13 @@ async function afterStepFailed(deps: TurnDeps, p: TurnProgress, step: ActiveStep
   }
 }
 
-const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth): TurnInputFields => ({
+async function mcpOf(deps: TurnDeps, turn: TurnId): Promise<TurnMcp | null> {
+  if (!deps.mcp) return null;
+  const servers = await deps.mcp.servers();
+  return servers.length ? { base_url: deps.mcp.baseUrl, token: deps.mcp.tokenFor(turn), servers } : null;
+}
+
+const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth, mcp: TurnMcp | null): TurnInputFields => ({
   turn_id: p.turn.id,
   input_id: p.turn.id,
   prompt: turnPrompt(p.turn.kind, p.turn.baseRefresh ? `${p.turn.prompt}\n\norigin/main is at ${p.turn.baseRefresh.sha}.` : p.turn.prompt),
@@ -89,6 +95,7 @@ const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth): TurnInputFields 
   model: p.turn.model,
   harness: p.job.harness,
   auth,
+  ...(mcp && { mcp }),
 });
 
 const STREAM_OUTCOMES: { readonly [K in Exclude<StreamEnd["kind"], "finished">]: TurnOutcome } = {
@@ -159,7 +166,7 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
         deps.log("the job's harness was disconnected before its turn started", { turn: p.turn.id, harness: p.job.harness });
         return writeBackAndEnd(deps, p, "failed_not_connected");
       }
-      const input = inputOf(p, workspace.path, credential.auth);
+      const input = inputOf(p, workspace.path, credential.auth, await mcpOf(deps, p.turn.id));
       const issue = turnInputIssue(input);
       if (issue) {
         deps.log("the driver would refuse this turn's input", { turn: p.turn.id, issue });
@@ -167,7 +174,7 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
       }
       const { sha256 } = await driverHost(deps.sandboxes, step.sandboxId, deps.driver).putInput(p.turn.id, input);
       if (credential.loginSignedInAt) await recordSignIn(deps, p, step.sandboxId, credential.loginSignedInAt);
-      deps.log("turn input", { turn: p.turn.id, run: runId, "input.sha256": sha256, resume: input.resume?.session_id ?? null, credential: credential.source });
+      deps.log("turn input", { turn: p.turn.id, run: runId, "input.sha256": sha256, resume: input.resume?.session_id ?? null, credential: credential.source, mcp: input.mcp?.servers ?? [] });
       await crash("after-input");
       const deadline = new Date(deps.clock().getTime() + TURN_DEADLINE_MS);
       if ((await recordTurnFact(db, p, { kind: "turn_started", runId, sandboxId: step.sandboxId, deadline, credential: credential.source })) === "recorded") await crash("after-turn-started");

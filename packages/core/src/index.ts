@@ -17,6 +17,7 @@ export * from "./job-list";
 export * from "./ids";
 export * from "./job-steps";
 export * from "./llm";
+export * from "./mcp";
 export * from "./merge-decision";
 export * from "./onboarding";
 export * from "./overrides";

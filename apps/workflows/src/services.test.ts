@@ -64,5 +64,5 @@ test("prSecrets names each value of the job's provider credential once", () => {
   const values = ["at-0000000000000000000000", "rt-0000000000000000000000", "at-0000000000000000000000"];
   const fromLogin = named(prSecrets(keys, turn, { provider: "grok", values })).filter(([name]) => name === "the Grok Build credential");
   expect(fromLogin.map(([, value]) => value)).toEqual(["at-0000000000000000000000", "rt-0000000000000000000000"]);
-  expect(named(prSecrets(keys, turn)).map(([name]) => name), "a Claude job adds nothing").toEqual(["ANTHROPIC_AUTH_TOKEN"]);
+  expect(named(prSecrets(keys, turn)).map(([name]) => name), "a Claude job adds nothing").toEqual(["ANTHROPIC_AUTH_TOKEN", "FACTORY_MCP_TOKEN"]);
 });

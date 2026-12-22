@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/migrations/001_event_log.sql@21ce196
-import type { ActorId, Autonomy, ControlReason, SlackKind, SlackMessageState, BaseSnapshotBuildId, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SandboxGroupId, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
+import type { ActorId, Autonomy, ControlReason, SlackKind, SlackMessageState, BaseSnapshotBuildId, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, McpServerName, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SandboxGroupId, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
 import { CONNECTED_SOURCES, HARNESS_FROM, HARNESS_IDS, SANDBOX_USD_PER_HOUR, SEAT_STATES } from "@factory/core";
 import { CLOCK_TYPES, HUMAN_TYPES } from "@factory/events";
 import { sql } from "drizzle-orm";
@@ -634,6 +634,42 @@ export const llmClosedTurns = pgTable("llm_closed_turns", {
   turnId: text("turn_id").$type<TurnId>().primaryKey(),
   closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** An MCP server the owner added. Primary data. The credential header's value is sealed with the server's name as associated data, and only the gateway route opens it. */
+export const mcpServers = pgTable(
+  "mcp_servers",
+  {
+    name: text("name").$type<McpServerName>().primaryKey(),
+    url: text("url").notNull(),
+    headerName: text("header_name"),
+    sealed: text("sealed"),
+    /** Null allows every tool the server lists. */
+    allowedTools: jsonb("allowed_tools").$type<string[]>(),
+    enabled: boolean("enabled").notNull().default(true),
+    updatedBy: text("updated_by").$type<ActorId>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check("mcp_servers_header_with_value", sql`(${t.headerName} is null) = (${t.sealed} is null)`)],
+);
+
+/** One row per message a turn sent through the MCP gateway: the ledger its limits count and the owner audits. Not a projection, so `db:rebuild` keeps it. */
+export const mcpCalls = pgTable(
+  "mcp_calls",
+  {
+    id: text("id").primaryKey(),
+    turnId: text("turn_id").$type<TurnId>().notNull(),
+    server: text("server").notNull(),
+    method: text("method").notNull(),
+    tool: text("tool"),
+    end: text("end_reason").$type<McpCallEnd>(),
+    upstreamStatus: integer("upstream_status"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [check("mcp_calls_ended_iff_end", sql`(${t.endedAt} is null) = (${t.end} is null)`), index("mcp_calls_turn").on(t.turnId)],
+);
+
+export type McpCallEnd = "answered" | "accepted" | "upstream_error" | "timeout" | "too_large" | "unreachable";
 
 export const authTables = { user: users, session: sessions, account: accounts, verification: verifications, passkey: passkeys };
 

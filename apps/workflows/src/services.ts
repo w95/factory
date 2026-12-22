@@ -1,14 +1,16 @@
-import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, keptSandboxMs, LLM_TOKEN_PATTERN, type ProviderId, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId } from "@factory/core";
+import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, keptSandboxMs, LLM_TOKEN_PATTERN, MCP_TOKEN_PATTERN, type ProviderId, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId } from "@factory/core";
 import {
   awaitSchema,
   connectionMethod,
   createDatabase,
   type Database,
   type Db,
+  enabledMcpServerNames,
   gitHubAppCredentials,
   harnessOfTurn,
   llmTurnToken,
   loadSettings,
+  mcpTurnToken,
   type SealingKeys,
   sealingKeysFrom,
   unsealConnection,
@@ -50,11 +52,16 @@ export const jobEgress = (llmBaseUrl: string): NetworkPolicy => ({ type: "allow-
 
 export const llmBaseUrl = (publicUrl: string) => new URL("/api/llm", publicUrl).toString();
 
+/** On the web host the model proxy is on, which every job sandbox already reaches, so MCP adds no egress. */
+export const mcpBaseUrl = (publicUrl: string) => new URL("/api/mcp", publicUrl).toString();
+
 export type ProviderSecrets = { provider: ProviderId; values: readonly HandedSecret[] };
 
 export const prSecrets = (keys: SealingKeys, turn: TurnId, credential: ProviderSecrets | null = null): Secret[] => [
   { name: "ANTHROPIC_AUTH_TOKEN", value: llmTurnToken(keys, turn) },
   { name: "a turn's model token", pattern: LLM_TOKEN_PATTERN },
+  { name: "FACTORY_MCP_TOKEN", value: mcpTurnToken(keys, turn) },
+  { name: "a turn's MCP token", pattern: MCP_TOKEN_PATTERN },
   ...(credential ? credentialSecrets(`the ${HARNESSES[credential.provider].label} credential`, credential.values) : []),
 ];
 
@@ -153,6 +160,7 @@ async function turnDepsOf(db: Db, sandboxes: SandboxClient, tasks: TaskStarter, 
     networkPolicy: jobEgress(baseUrl),
     sandboxEnv: {},
     llm: { baseUrl, tokenFor: (turn) => llmTurnToken(sealingKeys, turn), openCallWaitMs: LLM_SETTLE_MS },
+    mcp: { baseUrl: mcpBaseUrl(publicUrl), tokenFor: (turn) => mcpTurnToken(sealingKeys, turn), servers: () => enabledMcpServerNames(db) },
     connections: connectionStore(db, sealingKeys),
     repoSecrets: (repo) => unsealRepoSecrets(db, sealingKeys, repo),
     driver: {},

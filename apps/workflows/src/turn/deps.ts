@@ -1,4 +1,4 @@
-import type { ConnectionMethod, LoginProviderId, ProviderId, ProvisionHash, RepoFullName, SandboxGroupId, TaskStarter, TurnId, TurnOutcome } from "@factory/core";
+import type { ConnectionMethod, LoginProviderId, McpServerName, ProviderId, ProvisionHash, RepoFullName, SandboxGroupId, TaskStarter, TurnId, TurnOutcome } from "@factory/core";
 import type { ConnectionSecret, Db, RepoSecret } from "@factory/db";
 import type { DriverHostOptions } from "@factory/driver/host";
 import type { NetworkPolicy, SandboxClient } from "@factory/sandbox";
@@ -41,6 +41,14 @@ export interface LlmAccess {
   openCallWaitMs: number;
 }
 
+/** The owner's MCP servers a turn is handed, reached through the factory's gateway with a token of the turn's own. */
+export interface McpAccess {
+  baseUrl: string;
+  tokenFor: (turn: TurnId) => string;
+  /** The servers turned on now. A turn keeps the list it started with. */
+  servers: () => Promise<McpServerName[]>;
+}
+
 export interface ConnectionStore {
   method(provider: ProviderId): Promise<ConnectionMethod | null>;
   open(provider: ProviderId): Promise<{ secret: ConnectionSecret; updatedAt: Date } | null>;
@@ -57,6 +65,8 @@ export interface TurnDeps {
   networkPolicy: NetworkPolicy;
   sandboxEnv: Record<string, string>;
   llm: LlmAccess;
+  /** Absent where no gateway runs, such as a test that needs none. */
+  mcp?: McpAccess;
   connections: ConnectionStore;
   /** The repo's saved secrets, unsealed. Only the setup step reads them. */
   repoSecrets: (repo: RepoFullName) => Promise<RepoSecret[]>;

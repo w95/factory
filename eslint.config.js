@@ -29,6 +29,8 @@ const WEB_WRITES =
   "apps/web writes events only through claimJob, dispatchTurn and reviveTurn: append, appendTurnLines, recordTurnFact and moveStage belong to the Workflow side.";
 const WEB_CREDENTIALS =
   "apps/web never unseals a credential that writes: unsealConnection, unsealRepoSecrets, sourceOutbound and unseal belong to the Workflow side. The Connect screen reads only listConnections, /repos only listRepoSecrets, and account linking only sourceInbound.";
+const WEB_MCP_CREDENTIALS =
+  "Only the MCP gateway (apps/web/src/mcp) opens an MCP server's credential, to forward one admitted call with it: the rest of apps/web reads listMcpServers, which carries no value.";
 const WEB_SLACK_MESSAGES =
   "apps/web writes slack_messages only through pressSlackMessage, which records who pressed: slackSync claims, posts, edits and resolves notifications, so one writer keeps each message and its row in step.";
 const WEB_SANDBOX =
@@ -41,7 +43,9 @@ const WEB_CHILD_PROCESS =
   "apps/web starts no processes: apps/web/src/lens/local-lens.ts is the one place that may, to read the local workflow server's sandboxes on disk.";
 const NO_CHILD_PROCESS = ["node:child_process", "child_process"].map((name) => ({ name, message: WEB_CHILD_PROCESS }));
 
-const webImports = (sandbox, processes = NO_CHILD_PROCESS) => [
+const MCP_GATEWAY_ONLY = [{ name: "@factory/db", importNames: ["openMcpUpstream"], message: WEB_MCP_CREDENTIALS }];
+
+const webImports = (sandbox, processes = NO_CHILD_PROCESS, mcp = MCP_GATEWAY_ONLY) => [
   "error",
   {
     paths: [
@@ -54,6 +58,7 @@ const webImports = (sandbox, processes = NO_CHILD_PROCESS) => [
       },
       sandbox,
       ...processes,
+      ...mcp,
     ],
     patterns: [
       { regex: "^@factory/driver(?!/lens$)", message: WEB_SANDBOX },
@@ -118,7 +123,7 @@ export default defineConfig([
   { files: ["packages/events/**/*.ts"], rules: pureBoundary(ZOD_CORE_OR_SIBLING_ONLY, PURE_EVENTS) },
   { files: ["packages/events/**/*.test.ts"], rules: pureBoundary(ZOD_CORE_BUN_TEST_OR_SIBLING_ONLY, PURE_EVENTS) },
   {
-    files: ["packages/driver/src/bin/**/*.ts", "packages/driver/src/report-mcp/**/*.ts"],
+    files: ["packages/driver/src/bin/**/*.ts", "packages/driver/src/report-mcp/**/*.ts", "packages/driver/src/mcp-bridge/**/*.ts"],
     rules: { "no-restricted-imports": ["error", { patterns: [{ regex: "^@factory/(db|sandbox)(/|$)", message: SANDBOX_SIDE }] }] },
   },
   {
@@ -146,6 +151,11 @@ export default defineConfig([
   {
     files: ["apps/web/src/services.ts"],
     rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", importNames: ["SandboxClient"], message: WEB_SANDBOX }) },
+  },
+  {
+    files: ["apps/web/src/mcp/**/*.ts"],
+    ignores: ["apps/web/src/**/*.test.ts"],
+    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", message: `${WEB_SANDBOX} ${WEB_RAW_API}` }, NO_CHILD_PROCESS, []) },
   },
   {
     files: ["apps/web/src/lens/local-lens.ts"],

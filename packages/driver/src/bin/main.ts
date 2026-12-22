@@ -12,7 +12,7 @@ import {
   type ReapResult,
   rootOfBundle,
   secretValuesOf,
-  spentAuth,
+  spentInput,
   START_WAIT_MS,
   type StartResult,
   StoredTurnInput,
@@ -69,7 +69,7 @@ function takeInput(paths: TurnPaths): TurnInput {
 function spendInput(paths: TurnPaths, input: StoredTurnInput): void {
   if (input.auth.kind === "spent") return;
   const draft = `${paths.input}.${process.pid}`;
-  writeFileSync(draft, JSON.stringify({ ...input, auth: spentAuth(input.auth) }), { mode: 0o600 });
+  writeFileSync(draft, JSON.stringify(spentInput(input)), { mode: 0o600 });
   renameSync(draft, paths.input);
 }
 
@@ -151,6 +151,7 @@ async function run(paths: TurnPaths): Promise<void> {
     profile,
     credsRoot: process.env.FACTORY_CREDS_ROOT ?? CREDS_ROOT,
     reportMcp: `${dirname(driverPath)}/report-mcp.mjs`,
+    mcpBridge: `${dirname(driverPath)}/mcp-bridge.mjs`,
     user: agentUser(profile),
     record: process.env.FACTORY_ACP_RECORD === "1",
   });
