@@ -50,7 +50,7 @@ export default async function InviteLanding({ params }: { params: Promise<{ toke
   if (landing.kind === "unusable") return <UnusableInvite title={landing.title} body={landing.body} />;
   return (
     <StandalonePage>
-      <StandaloneHeading title="Join Marshal Factory">
+      <StandaloneHeading title="Join Software Factory">
         You are invited as the GitHub account{" "}
         <strong data-testid="invited-login" className="font-mono font-medium text-foreground">
           {landing.login}

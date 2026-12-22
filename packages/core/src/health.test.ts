@@ -71,7 +71,7 @@ describe("healthOf", () => {
   test("an unreadable group limit warns, no limit is ok, and a malformed group id is an error", () => {
     const sandboxes = (group: SweepGroup) => healthOf({ ...HEALTHY, sweep: { at: ago(0), reading: { listed: 2, group, swept: {} } } }, NOW).sandboxes;
     expect(sandboxes({ state: "counted", inGroup: 2, limit: "none" }).level).toBe("ok");
-    expect(sandboxes({ state: "counted", inGroup: 2, limit: "unreadable" })).toEqual({ level: "warn", reasons: ["Render reported a limit for the group that the factory cannot read, so the count is not judged against it."] });
+    expect(sandboxes({ state: "counted", inGroup: 2, limit: "unreadable" })).toEqual({ level: "warn", reasons: ["The group reports a limit that the factory cannot read, so the count is not judged against it."] });
     expect(sandboxes({ state: "invalid_id" }).level).toBe("error");
   });
 
@@ -83,7 +83,7 @@ describe("healthOf", () => {
 
   test("a group that is missing from the workspace or whose list failed warns instead of reading as ok", () => {
     const group = (state: "not_listed" | "list_failed") => healthOf({ ...HEALTHY, sweep: { at: ago(0), reading: { listed: 2, group: { state }, swept: {} } } }, NOW).sandboxes;
-    expect(group("not_listed")).toEqual({ level: "warn", reasons: ["The factory's sandbox group is not in the Render workspace, so its limit is unknown. Check RENDER_SANDBOX_GROUP_ID."] });
+    expect(group("not_listed")).toEqual({ level: "warn", reasons: ["The factory's sandbox group is not in the workspace, so its limit is unknown. Check RENDER_SANDBOX_GROUP_ID."] });
     expect(group("list_failed")).toEqual({ level: "warn", reasons: ["Render's sandbox group list could not be read, so the group's count and limit are unknown."] });
   });
 

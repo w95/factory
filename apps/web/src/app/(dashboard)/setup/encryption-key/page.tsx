@@ -31,12 +31,12 @@ export default async function EncryptionKeySetup() {
     >
       <h1 className="sr-only">Back up the encryption key</h1>
       <p className="text-pretty text-muted-foreground text-sm">
-        The factory seals provider credentials, the GitHub App&apos;s keys, repository secrets and the Slack and Linear connections with one key. Render generated it on the first deploy and keeps the only copy.
+        The factory seals provider credentials, the GitHub App&apos;s keys, repository secrets and the Slack and Linear connections with one key. The host generated it on the first deploy and keeps the only copy.
       </p>
       <ConnectionCard
         data-key-backup-card
         header={
-          <ConnectionHeader heading="h2" label={<span className="font-mono text-[13px]">FACTORY_ENCRYPTION_KEY</span>} mark="Key" tone={confirmedAt ? "on" : "partial"} status={confirmedAt ? <>Saved outside Render, confirmed <LocalTime iso={confirmedAt.toISOString()} /></> : "Only Render holds it"}>
+          <ConnectionHeader heading="h2" label={<span className="font-mono text-[13px]">FACTORY_ENCRYPTION_KEY</span>} mark="Key" tone={confirmedAt ? "on" : "partial"} status={confirmedAt ? <>Saved outside the host, confirmed <LocalTime iso={confirmedAt.toISOString()} /></> : "Only the host holds it"}>
             {confirmedAt ? null : <ConfirmKeyBackup />}
           </ConnectionHeader>
         }
@@ -44,7 +44,7 @@ export default async function EncryptionKeySetup() {
       >
         <ol className="flex list-decimal flex-col gap-1.5 ps-5 text-sm">
           <li>
-            In the Render Dashboard, open{" "}
+            In your hosting dashboard, open{" "}
             <a className={link} href="https://dashboard.render.com/env-groups">
               Environment Groups
             </a>{" "}
