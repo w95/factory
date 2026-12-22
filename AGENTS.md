@@ -69,6 +69,7 @@ Read the doc that matches your task before you change code. Do not read them all
 | [docs/turn-contract.md](docs/turn-contract.md) | You change how a turn starts, streams, ends, or recovers after a crash. |
 | [docs/tech-stack.md](docs/tech-stack.md) | You add or replace a library or service. Versions live in the `package.json` files. |
 | [docs/conventions.md](docs/conventions.md) | You write code or tests and want the detailed rules: boundaries, error shapes, test setup, migrations, git. |
+| [docs/on-prem.md](docs/on-prem.md) | You assess or plan running the factory without Render. |
 | [docs/acceptance.md](docs/acceptance.md) | You run or change the PRD §9 acceptance checks against the deployed factory, or the kit in `apps/workflows/scripts/acceptance/`. |
 | [docs/glossary.md](docs/glossary.md) | You meet a domain term such as turn, driver, Lens, takeover, intent, fact or sweep. |
 | [.claude/skills/](.claude/skills/) | You add a workflow task or an event type, or you verify a change in the running app (`verify`). Each skill is a numbered procedure grounded in a worked example. |
