@@ -58,6 +58,7 @@ describe("packages/driver boundaries", () => {
     ['import { append } from "@factory/db";\nexport const x = append;', "packages/driver/src/bin/probe.ts"],
     ['import { SandboxClient } from "@factory/sandbox";\nexport const x = SandboxClient;', "packages/driver/src/bin/probe.ts"],
     ['import type { Db } from "@factory/db";\nexport type X = Db;', "packages/driver/src/report-mcp/probe.ts"],
+    ['import type { Db } from "@factory/db";\nexport type X = Db;', "packages/driver/src/mcp-bridge/probe.ts"],
     ['import { follow } from "./bin/follow";\nexport const x = follow;', "packages/driver/src/host.ts"],
   ])("refuses %p in %p", async (code, file) => {
     expect(await coreErrors(code, file)).toEqual(["no-restricted-imports"]);
@@ -79,6 +80,7 @@ describe("apps/web write boundary", () => {
     "unsealRepoSecrets",
     "sourceOutbound",
     "unseal",
+    "openMcpUpstream",
     "claimSlackMessage",
     "reopenSlackMessage",
     "openSlackMessage",
@@ -88,6 +90,12 @@ describe("apps/web write boundary", () => {
     "retryStuckSlackMessages",
   ])("refuses importing %p from @factory/db", async (name) => {
     expect(await coreErrors(`import { ${name} } from "@factory/db";\nexport const x = ${name};`, "apps/web/src/jobs/probe.ts")).toEqual(["no-restricted-imports"]);
+  });
+
+  test("lets only the MCP gateway open an MCP server's credential, and nothing else the Workflow side keeps", async () => {
+    expect(await coreErrors('import { openMcpUpstream } from "@factory/db";\nexport const x = openMcpUpstream;', "apps/web/src/mcp/probe.ts")).toEqual([]);
+    expect(await coreErrors('import { unsealConnection } from "@factory/db";\nexport const x = unsealConnection;', "apps/web/src/mcp/probe.ts")).toEqual(["no-restricted-imports"]);
+    expect(await coreErrors('import { append } from "@factory/db";\nexport const x = append;', "apps/web/src/mcp/probe.ts")).toEqual(["no-restricted-imports"]);
   });
 
   test("lets apps/web read a source's inbound secrets, which verify deliveries and exchange link codes", async () => {

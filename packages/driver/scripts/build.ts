@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const PACKAGE = fileURLToPath(new URL("../", import.meta.url));
 export const DIST = `${PACKAGE}dist`;
 
-const ENTRIES = { "driver.mjs": "src/bin/main.ts", "report-mcp.mjs": "src/report-mcp/main.ts" } as const;
+const ENTRIES = { "driver.mjs": "src/bin/main.ts", "report-mcp.mjs": "src/report-mcp/main.ts", "mcp-bridge.mjs": "src/mcp-bridge/main.ts" } as const;
 export const LENS = { name: "lens.mjs", entry: "src/bin/lens-main.ts" } as const;
 
 async function bundle(entry: string, minify: boolean): Promise<string> {

@@ -22,7 +22,7 @@ How each step decides done:
 | `github_app` | A `github_app` row exists. |
 | `install_app` | `Install the App on repositories`. The App's sealed secrets hold a webhook secret, which the manifest callback stores from GitHub's conversion (or `Reset webhook` stores once GitHub accepted it). The step never asks for webhook configuration. |
 | `provider` | A `connections` row exists, or `ANTHROPIC_API_KEY` is set on the web service. |
-| `base_snapshot` | `Wait for the base Render sandbox snapshot`. `newestBaseSnapshotOverview` is ready. The detail names the phase otherwise: not started, building, failed or exhausted. |
+| `base_snapshot` | `Wait for the base sandbox snapshot`. `newestBaseSnapshotOverview` is ready. The detail names the phase otherwise: not started, building, failed or exhausted. |
 | `repo` | An enabled `repos` row exists. |
 | `first_job` | A `jobs` row exists. |
 

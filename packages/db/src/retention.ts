@@ -112,6 +112,7 @@ async function pruneJob(tx: Tx, job: JobId, awake: readonly SettledWindow[]): Pr
     on conflict (id) do nothing`);
   await tx.execute(sql`delete from llm_calls where turn_id in ${turnsOfJob}`);
   await tx.execute(sql`delete from llm_closed_turns where turn_id in ${turnsOfJob}`);
+  await tx.execute(sql`delete from mcp_calls where turn_id in ${turnsOfJob}`);
   await tx.execute(sql`delete from events where job = ${job}`);
   await tx.delete(merges).where(eq(merges.job, job));
   await tx.delete(attempts).where(eq(attempts.job, job));

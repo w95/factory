@@ -41,7 +41,7 @@ type OpenMessage = { id: string; role: "assistant" | "thought"; part: number; un
 
 export type DriverState = {
   phase: Phase;
-  turn: { input: TurnInput; profile: HarnessProfile; mcp: McpServer } | null;
+  turn: { input: TurnInput; profile: HarnessProfile; mcp: McpServer; ownerMcp: readonly McpServer[] } | null;
   harnessVersion: string;
   nextRequest: number;
   open: OpenMessage | null;
@@ -74,7 +74,7 @@ export const initialDriverState: DriverState = {
 };
 
 export type DriverInput =
-  | { kind: "boot"; input: TurnInput; profile: HarnessProfile; mcp: McpServer; now: number }
+  | { kind: "boot"; input: TurnInput; profile: HarnessProfile; mcp: McpServer; ownerMcp?: readonly McpServer[]; now: number }
   | { kind: "acp.response"; request: RequestId; result: unknown }
   | { kind: "acp.error"; request: RequestId; error: AcpError }
   | { kind: "acp.update"; update: unknown; now: number }
@@ -177,7 +177,7 @@ class Step {
 
   private boot(input: Extract<DriverInput, { kind: "boot" }>) {
     if (this.state.phase.kind !== "booting") return;
-    this.state = { ...this.state, turn: { input: input.input, profile: input.profile, mcp: input.mcp } };
+    this.state = { ...this.state, turn: { input: input.input, profile: input.profile, mcp: input.mcp, ownerMcp: input.ownerMcp ?? [] } };
     const request = this.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
     this.setPhase({ kind: "initializing", request });
   }
@@ -189,8 +189,8 @@ class Step {
   }
 
   private mcpServers() {
-    const { mcp } = this.turn;
-    return [{ name: mcp.name, command: mcp.command, args: [...mcp.args], env: [...mcp.env] }];
+    const { mcp, ownerMcp } = this.turn;
+    return [mcp, ...ownerMcp].map((server) => ({ name: server.name, command: server.command, args: [...server.args], env: [...server.env] }));
   }
 
   private sessionParams() {

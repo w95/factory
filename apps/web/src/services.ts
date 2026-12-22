@@ -12,6 +12,7 @@ import { BOARD_TIMING } from "./live/board-stream";
 import { createHub, type JobHub } from "./live/hub";
 import { sharedRead, type SharedRead } from "./live/shared-read";
 import { LLM_LIMITS, type LlmProxyDeps, noOpenCalls } from "./llm/proxy";
+import { MCP_GATEWAY_LIMITS, type McpGatewayDeps } from "./mcp/gateway";
 
 /** Below checkHealth's outer deadline, so the driver retires a stalled connection before the probe gives up on it. */
 export const DRIVER_TIMEOUT_MS = 1_500;
@@ -94,6 +95,25 @@ export const sealingKey = (): SealingKeys => sealingKeysFrom(process.env);
 const PING: pg.QueryConfig & { query_timeout: number } = { text: "select 1", query_timeout: DRIVER_TIMEOUT_MS };
 
 export const pingDatabase = (pool: pg.Pool) => pool.query(PING);
+
+/** Plain http to a loopback MCP server, for a local run against a fake. Never on Render. */
+export const loopbackMcpAllowed = (): boolean => localWorkflowsRequested(process.env);
+
+let mcp: McpGatewayDeps | undefined;
+
+export function mcpGatewayDeps(): McpGatewayDeps {
+  mcp ??= {
+    db: db().db,
+    key: sealingKey(),
+    fetch,
+    limits: MCP_GATEWAY_LIMITS,
+    allowLoopbackHttp: loopbackMcpAllowed(),
+    clock: () => new Date(),
+    newId: randomUUID,
+    log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "mcp", msg, ...fields })),
+  };
+  return mcp;
+}
 
 let llm: LlmProxyDeps | undefined;
 

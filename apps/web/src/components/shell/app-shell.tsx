@@ -207,7 +207,7 @@ function Sidebar({ role, login, setup, collapsed, onToggle, onNavigate }: Sideba
       <div className="flex h-11 shrink-0 items-start border-b px-1.5 pt-1.5">
         <Link href="/" onClick={onNavigate} className="flex h-8 min-w-0 items-center gap-2 rounded-md px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <LogoTile />
-          <span className={cn("min-w-0 truncate font-medium", fade)}>Marshal Factory</span>
+          <span className={cn("min-w-0 truncate font-medium", fade)}>Software Factory</span>
         </Link>
       </div>
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-1.5 py-2 [scrollbar-width:thin]">

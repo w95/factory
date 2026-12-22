@@ -464,7 +464,7 @@ interface CapOptions {
   within?: { totalMs: number; idleMs: number };
 }
 
-async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, { declared, hold = () => "held", within }: CapOptions = {}): Promise<Capped> {
+export async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, { declared, hold = () => "held", within }: CapOptions = {}): Promise<Capped> {
   if (declared && Number(declared) > max) return { kind: "over" };
   if (!body) return { kind: "read", bytes: new Uint8Array() };
   const reader = body.getReader();

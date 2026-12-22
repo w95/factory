@@ -1,6 +1,7 @@
 import { DEFAULT_SETTINGS, maxRunningJobs, RepoFullName } from "@factory/core";
 import { resealConnections } from "./connections";
 import { resealGitHubApp } from "./github-app";
+import { resealMcpServers } from "./mcp";
 import { resealRepoSecrets } from "./repo-secrets";
 import { resealSourceConnections } from "./source-connections";
 import { drainBoardFacts } from "./board-facts";
@@ -61,6 +62,7 @@ switch (command) {
       console.log(`github_app.secrets: ${await resealGitHubApp(database.db, keys)}`);
       console.log(`connections.secret: ${JSON.stringify(await resealConnections(database.db, keys))}`);
       console.log(`repo_secrets.sealed: ${JSON.stringify(await resealRepoSecrets(database.db, keys))}`);
+      console.log(`mcp_servers.sealed: ${JSON.stringify(await resealMcpServers(database.db, keys))}`);
       console.log(`source_connections.inbound and outbound: ${JSON.stringify(await resealSourceConnections(database.db, keys))}`);
     } finally {
       await database.end();

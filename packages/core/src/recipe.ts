@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LLM_TOKEN_PATTERN } from "./llm";
+import { MCP_TOKEN_PATTERN } from "./mcp";
 
 export const RECIPE_PATH = ".factory/setup.json";
 
@@ -353,6 +354,7 @@ export function parseCheckResults(text: string | null, recipe: Recipe) {
 
 const PEM_BLOCK = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g;
 const LLM_TOKENS = new RegExp(LLM_TOKEN_PATTERN.source, "g");
+const MCP_TOKENS = new RegExp(MCP_TOKEN_PATTERN.source, "g");
 
 export function scrubCredentials(text: string, envNames: readonly string[] = []) {
   let out = text.replace(PEM_BLOCK, "[redacted]");
@@ -361,6 +363,7 @@ export function scrubCredentials(text: string, envNames: readonly string[] = [])
     .replace(/((?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[redacted]")
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@")
     .replace(LLM_TOKENS, "[redacted]")
+    .replace(MCP_TOKENS, "[redacted]")
     .replace(/\b(?:gh[pousr]_|github_pat_|sk-|xox[abp]-)[A-Za-z0-9_-]{10,}/g, "[redacted]");
 }
 

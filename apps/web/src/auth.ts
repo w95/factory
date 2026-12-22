@@ -194,7 +194,7 @@ export function createAuth(config: AuthConfig, database: Db) {
     plugins: [
       passkey({
         rpID: hostname,
-        rpName: "Marshal Factory",
+        rpName: "Software Factory",
         origin,
         // A passkey replaces GitHub's sign-in, so it must prove the person (PIN or biometric), not only a touch.
         authenticatorSelection: { userVerification: "required", residentKey: "required" },

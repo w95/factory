@@ -5,7 +5,7 @@ const hrefs = (role: "owner" | "member") => settingsSectionsFor(role).map((secti
 
 describe("settingsSectionsFor", () => {
   test("the owner gets every section, General first", () => {
-    expect(hrefs("owner")).toEqual(["/settings", "/settings/harnesses", "/settings/members", "/settings/integrations", "/settings/account"]);
+    expect(hrefs("owner")).toEqual(["/settings", "/settings/harnesses", "/settings/mcp", "/settings/members", "/settings/integrations", "/settings/account"]);
   });
 
   test("a member gets only Account", () => {

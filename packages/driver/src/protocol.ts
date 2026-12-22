@@ -1,4 +1,4 @@
-import { API_KEY_LIMITS, HARNESS_IDS, type HarnessId, LLM_TOKEN_PATTERN, type LoginProviderId, SETUP_TOKEN_PATTERN, TurnId } from "@factory/core";
+import { API_KEY_LIMITS, HARNESS_IDS, type HarnessId, LLM_TOKEN_PATTERN, type LoginProviderId, MCP_LIMITS, MCP_TOKEN_PATTERN, McpServerName, SETUP_TOKEN_PATTERN, TurnId } from "@factory/core";
 import { ID_MAX, MODEL_MAX, PrRequest, StageReport, TEXT_MAX } from "@factory/events";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
@@ -17,11 +17,12 @@ export interface BundlePaths {
   dir: string;
   driver: string;
   reportMcp: string;
+  mcpBridge: string;
 }
 
 export const bundlePaths = (root: string, sha12: string): BundlePaths => {
   const dir = `${root}/driver/${sha12}`;
-  return { dir, driver: `${dir}/driver.mjs`, reportMcp: `${dir}/report-mcp.mjs` };
+  return { dir, driver: `${dir}/driver.mjs`, reportMcp: `${dir}/report-mcp.mjs`, mcpBridge: `${dir}/mcp-bridge.mjs` };
 };
 
 export const rootOfBundle = (driverPath: string) => dirname(dirname(dirname(driverPath)));
@@ -105,7 +106,16 @@ const TurnInputFields = z.strictObject({
   harness: z.enum(HARNESS_IDS),
 });
 
-export const TurnInput = TurnInputFields.extend({ auth: TurnAuth }).refine((input) => AUTH_KINDS[input.harness].includes(input.auth.kind), {
+const mcpFields = { base_url: z.url({ protocol: /^https?$/ }), servers: z.array(McpServerName).min(1).max(MCP_LIMITS.servers) };
+
+/** The owner's MCP servers this turn may call through the factory's gateway, and the turn's token for it. */
+export const TurnMcp = z.strictObject({ ...mcpFields, token: z.string().regex(new RegExp(`^${MCP_TOKEN_PATTERN.source}$`), "expected a turn's MCP token") });
+export type TurnMcp = z.infer<typeof TurnMcp>;
+
+/** What `input.json` keeps of it once the driver has taken the token. */
+const SpentMcp = z.strictObject({ ...mcpFields, token: z.null() });
+
+export const TurnInput = TurnInputFields.extend({ auth: TurnAuth, mcp: TurnMcp.optional() }).refine((input) => AUTH_KINDS[input.harness].includes(input.auth.kind), {
   message: "the harness does not take this kind of credential",
   path: ["auth", "kind"],
 });
@@ -147,7 +157,7 @@ export const SpentAuth = z.strictObject({
 export type SpentAuth = z.infer<typeof SpentAuth>;
 
 /** `input.json` as it is on disk: the credential until the driver takes it, then its spent form. */
-export const StoredTurnInput = TurnInputFields.extend({ auth: z.union([TurnAuth, SpentAuth]) });
+export const StoredTurnInput = TurnInputFields.extend({ auth: z.union([TurnAuth, SpentAuth]), mcp: z.union([TurnMcp, SpentMcp]).optional() });
 export type StoredTurnInput = z.infer<typeof StoredTurnInput>;
 
 export const loginSha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -173,7 +183,14 @@ export function handedLoginSha256(auth: TurnAuth | SpentAuth): string | null {
 }
 
 
-export const secretValuesOf = (input: TurnInput | StoredTurnInput): string[] => authSecretValues(input.auth);
+export const secretValuesOf = (input: TurnInput | StoredTurnInput): string[] => [...authSecretValues(input.auth), ...(input.mcp?.token ? [input.mcp.token] : [])];
+
+/** `input.json` with every credential taken out: the provider credential as fingerprints, the MCP token gone. */
+export const spentInput = (input: StoredTurnInput): StoredTurnInput => ({
+  ...input,
+  auth: input.auth.kind === "spent" ? input.auth : spentAuth(input.auth),
+  ...(input.mcp && { mcp: { ...input.mcp, token: null } }),
+});
 
 export function authSecretValues(auth: TurnAuth | SpentAuth): string[] {
   switch (auth.kind) {
@@ -262,6 +279,10 @@ export const REPORT_REQUEST_MAX_BYTES = 128 * 1024;
 export const REPORT_SOCKET_ENV = "FACTORY_REPORT_SOCKET";
 export const CHECKOUT_ENV = "FACTORY_CHECKOUT";
 export const SCREENSHOTS_ENV = "FACTORY_SCREENSHOTS_DIR";
+export { MCP_TOKEN_ENV, MCP_URL_ENV } from "./mcp-env";
+
+/** Where a turn's bridge reaches one server: the gateway takes `<base>/<server>`. */
+export const mcpServerUrl = (baseUrl: string, server: string) => `${baseUrl.replace(/\/+$/, "")}/${server}`;
 
 const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 

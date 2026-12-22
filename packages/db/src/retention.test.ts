@@ -21,7 +21,7 @@ import { resolveSlackMessage } from "./slack-messages";
 import { saveSourceConnection } from "./source-connections";
 import { isPruned, JobPruned, loadPrunedJob, pruneDeliveries, retainJob, retentionCandidates } from "./retention";
 import { retryFailedJob } from "./retry-fixture";
-import { jobs, jobWakes, llmCalls, llmClosedTurns, prunedJobs, prunedTurns, slackMessages, type SourceConnectionState } from "./schema";
+import { jobs, jobWakes, llmCalls, llmClosedTurns, mcpCalls, prunedJobs, prunedTurns, slackMessages, type SourceConnectionState } from "./schema";
 import { jobSpends, spendSummary, turnSpendUsd } from "./spend";
 import { insertEvents } from "./store";
 import { attemptStream, jobStream } from "./streams";
@@ -79,6 +79,7 @@ describeDb("retention on Postgres", () => {
     await pg.db.transaction((tx) => appendTurnLines(tx, { job: c.job, turn: c.turn }, lines));
     await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), { kind: "turn_ended", outcome: "done", lastSeq: 3, costUsd: 0.25 });
     await pg.db.insert(llmCalls).values({ id: `call-${c.turn}`, turnId: c.turn, endpoint: "messages", model: "claude", costNanoUsd: 250_000_000, end: "complete", settledAt: new Date() });
+    await pg.db.insert(mcpCalls).values({ id: `mcp-${c.turn}`, turnId: c.turn, server: "linear", method: "tools/call", tool: "search" });
     await pg.db.insert(llmClosedTurns).values({ turnId: c.turn });
     const pr = { turn_id: c.turn, number, url: `https://github.com/${repo}/pull/${number}`, head_sha: "e".repeat(40) };
     await pg.db.transaction((tx) => insertEvents(tx, attemptStream(c.job, c.attempt), [{ type: prOpened, source: "test", payload: pr, idempotencyKey: `pr:${c.job}` }]));
@@ -214,7 +215,7 @@ describeDb("retention on Postgres", () => {
     const left = await pg.db.execute<{ n: number }>(sql`
       select (select count(*) from events where job = ${c.job} or stream = ${`turn:${c.turn}`})
         + (select count(*) from jobs where id = ${c.job}) + (select count(*) from attempts where job = ${c.job}) + (select count(*) from turns where job = ${c.job})
-        + (select count(*) from job_wakes where job = ${c.job}) + (select count(*) from llm_calls where turn_id = ${c.turn}) + (select count(*) from llm_closed_turns where turn_id = ${c.turn})
+        + (select count(*) from job_wakes where job = ${c.job}) + (select count(*) from llm_calls where turn_id = ${c.turn}) + (select count(*) from llm_closed_turns where turn_id = ${c.turn}) + (select count(*) from mcp_calls where turn_id = ${c.turn})
         + (select count(*) from slack_messages where job = ${c.job}) as n`);
     expect(Number(left.rows[0]!.n), "no event, projection row, wake, ledger row or Slack message row of the job is left").toBe(0);
     expect(await pg.db.select().from(prunedTurns).where(eq(prunedTurns.job, c.job))).toEqual([
@@ -374,6 +375,6 @@ describeDb("retention on Postgres", () => {
     const { rows } = await pg.db.execute<{ table_name: string }>(sql`
       select distinct table_name from information_schema.columns
       where table_schema = 'public' and column_name ~ '^(job|turn)(_id)?$' and table_name not like 'pruned_%' order by table_name`);
-    expect(rows.map((r) => r.table_name), "a new job- or turn-keyed table needs a delete in pruneJob, then a place in this list").toEqual(["attempts", "events", "job_wakes", "llm_calls", "llm_closed_turns", "merges", "slack_messages", "turns"]);
+    expect(rows.map((r) => r.table_name), "a new job- or turn-keyed table needs a delete in pruneJob, then a place in this list").toEqual(["attempts", "events", "job_wakes", "llm_calls", "llm_closed_turns", "mcp_calls", "merges", "slack_messages", "turns"]);
   });
 });

@@ -32,7 +32,7 @@ import { z } from "zod";
 
 export { ChangeSetRefused };
 export type { ChangeLimits, ControlMessage, ReapResult, StartResult };
-export { authSecretValues, CHANGE_LIMITS, CREDS_ROOT, FACTORY_ROOT, fingerprintOf, handedLoginSha256, handedSecretsOf, LOGIN_FILE_ABSENT, loginSha256, LoginText, readLoginFileCommand, secretValuesOf, spentAuth, StoredTurnInput, type TurnAuth, TurnInput, turnPaths } from "./protocol";
+export { authSecretValues, CHANGE_LIMITS, CREDS_ROOT, FACTORY_ROOT, fingerprintOf, handedLoginSha256, handedSecretsOf, LOGIN_FILE_ABSENT, loginSha256, LoginText, readLoginFileCommand, secretValuesOf, spentAuth, StoredTurnInput, type TurnAuth, TurnInput, type TurnMcp, turnPaths } from "./protocol";
 export type { HandedSecret } from "./protocol";
 export type HostStart = StartResult | { kind: "gone" };
 export { DRIVER_PROTOCOL, FOLLOW_SEGMENT_MS } from "./protocol";
@@ -47,6 +47,7 @@ export interface DriverBundle {
   sha12: string;
   driver: string;
   reportMcp: string;
+  mcpBridge: string;
 }
 
 export const DRIVER_DIST = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -61,8 +62,10 @@ export function loadDriverBundle(dir = DRIVER_DIST): DriverBundle {
   };
   const driver = read("driver.mjs");
   const reportMcp = read("report-mcp.mjs");
-  const sha12 = createHash("sha256").update("driver.mjs\0").update(driver).update("\0report-mcp.mjs\0").update(reportMcp).update("\0").digest("hex").slice(0, 12);
-  return { sha12, driver, reportMcp };
+  const mcpBridge = read("mcp-bridge.mjs");
+  const hash = createHash("sha256");
+  for (const [name, code] of [["driver.mjs", driver], ["report-mcp.mjs", reportMcp], ["mcp-bridge.mjs", mcpBridge]] as const) hash.update(name).update("\0").update(code).update("\0");
+  return { sha12: hash.digest("hex").slice(0, 12), driver, reportMcp, mcpBridge };
 }
 
 export type FollowEnd =
@@ -141,12 +144,13 @@ export function driverHost(sandboxes: SandboxClient, sandboxId: SandboxId, opts:
 
   async function install() {
     const b = paths();
-    const present = await sandboxes.exec(sandboxId, `test -s ${q(b.driver)} && test -s ${q(b.reportMcp)}`);
+    const present = await sandboxes.exec(sandboxId, `test -s ${q(b.driver)} && test -s ${q(b.reportMcp)} && test -s ${q(b.mcpBridge)}`);
     if (present.exitCode === 0) return;
     await sh(`install -d -m 0755 ${q(b.dir)} ${q(turnsDir(root))}`);
     const driver = await upload(b.driver, bundle().driver);
     const reportMcp = await upload(b.reportMcp, bundle().reportMcp);
-    await sh(`chmod 0644 ${q(driver)} ${q(reportMcp)} && mv -f ${q(reportMcp)} ${q(b.reportMcp)} && mv -f ${q(driver)} ${q(b.driver)}`);
+    const mcpBridge = await upload(b.mcpBridge, bundle().mcpBridge);
+    await sh(`chmod 0644 ${q(driver)} ${q(reportMcp)} ${q(mcpBridge)} && mv -f ${q(reportMcp)} ${q(b.reportMcp)} && mv -f ${q(mcpBridge)} ${q(b.mcpBridge)} && mv -f ${q(driver)} ${q(b.driver)}`);
   }
 
   let installed: Promise<void> | undefined;

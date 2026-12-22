@@ -101,11 +101,11 @@ function Connections({ r, now }: { r: HealthReadings; now: Date }) {
 }
 
 function groupLine(group: SweepGroup): string {
-  if (group.state === "not_listed") return "Not found in the Render workspace";
-  if (group.state === "list_failed") return "Unknown, Render's group list could not be read";
+  if (group.state === "not_listed") return "Not found in the workspace";
+  if (group.state === "list_failed") return "Unknown, the group list could not be read";
   if (group.state === "invalid_id") return "Unknown, RENDER_SANDBOX_GROUP_ID is not a group id";
-  if (group.limit === "none") return `${group.inGroup} live. Render reported no limit for the group.`;
-  if (group.limit === "unreadable") return `${group.inGroup} live. Render's limit for the group could not be read.`;
+  if (group.limit === "none") return `${group.inGroup} live. No limit is reported for the group.`;
+  if (group.limit === "unreadable") return `${group.inGroup} live. The limit for the group could not be read.`;
   return `${group.inGroup} of ${group.limit} live`;
 }
 
@@ -249,7 +249,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "sandboxes",
       title: "Sandboxes",
-      description: "Live Render sandboxes, from the last sweep.",
+      description: "Live sandboxes, from the last sweep.",
       ...health.sandboxes,
       reading: r.sweep ? `${groupShort(r.sweep.reading.group)} · ${r.sweep.reading.listed} in the workspace` : "No sweep yet",
       updated: whenOr(r.sweep?.at, now),
@@ -259,7 +259,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "reconcile",
       title: "Reconcile",
-      description: "A Render Workflows task that a Render Cron Job starts when something is due, at least every 10 minutes. It kicks due jobs, builds snapshots and sweeps sandboxes.",
+      description: "A workflow task that a cron job starts when something is due, at least every 10 minutes. It kicks due jobs, builds snapshots and sweeps sandboxes.",
       ...health.reconcile,
       reading: tickSummary(r.tick?.steps ?? null),
       updated: whenOr(r.tick?.at, now),
@@ -269,7 +269,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "snapshots",
       title: "Snapshots",
-      description: "The base image, a Render sandbox snapshot every sandbox starts from, and each repo's warm snapshot.",
+      description: "The base image, a sandbox snapshot every sandbox starts from, and each repo's warm snapshot.",
       ...health.snapshots,
       reading: `Base: ${BASE[r.base].toLowerCase()}${r.warm.length > 0 ? ` · ${warmReady} of ${plural(r.warm.length, "repo")} warm` : ""}`,
       updated: whenOr(newestBase?.finishedAt ?? newestBase?.startedAt, now),

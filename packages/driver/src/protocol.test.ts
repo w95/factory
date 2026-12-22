@@ -1,12 +1,27 @@
 import { describe, expect, test } from "bun:test";
 import { TurnId } from "@factory/core";
-import { bundlePaths, DRIVER_PROTOCOL, fingerprintOf, FOLLOW_EXIT, LoginText, rootOfBundle, secretValuesOf, spentAuth, SpentAuth, TurnInput } from "./protocol";
+import { bundlePaths, DRIVER_PROTOCOL, fingerprintOf, FOLLOW_EXIT, LoginText, mcpServerUrl, rootOfBundle, secretValuesOf, spentAuth, SpentAuth, spentInput, StoredTurnInput, TurnInput } from "./protocol";
 
 const turn = TurnId.parse("turn_protocol");
 const base = { protocol: DRIVER_PROTOCOL, turn_id: turn, input_id: turn, prompt: "p", resume: null, cwd: "/workspace/demo", model: null };
 const TOKEN = `sk-ant-oat01-${"Tk_9-".repeat(16)}`;
 
 describe("protocol", () => {
+  test("a turn's MCP token is a secret of its input, and the spent input keeps the servers without it", () => {
+    const token = `smt1.dHVybg.${"A".repeat(43)}`;
+    const auth = { kind: "api_key" as const, value: "k".repeat(40) };
+    const input = TurnInput.parse({ ...base, harness: "codex", auth, mcp: { base_url: "https://factory.test/api/mcp", token, servers: ["linear"] } });
+    expect(secretValuesOf(input)).toEqual([auth.value, token]);
+    const spent = spentInput(input);
+    expect(JSON.stringify(spent)).not.toContain(token);
+    expect(StoredTurnInput.parse(spent).mcp as unknown).toEqual({ base_url: "https://factory.test/api/mcp", token: null, servers: ["linear"] });
+    expect(secretValuesOf(spent)).toEqual([]);
+    expect(TurnInput.safeParse({ ...base, harness: "codex", auth }).success, "a turn with no servers carries no mcp field").toBe(true);
+    for (const mcp of [{ base_url: "https://factory.test/api/mcp", token: `sft1.dHVybg.${"A".repeat(43)}`, servers: ["linear"] }, { base_url: "https://factory.test/api/mcp", token, servers: [] }, { base_url: "https://factory.test/api/mcp", token, servers: ["factory"] }])
+      expect(TurnInput.safeParse({ ...base, harness: "codex", auth, mcp }).success).toBe(false);
+    expect(mcpServerUrl("https://factory.test/api/mcp/", "linear")).toBe("https://factory.test/api/mcp/linear");
+  });
+
   test("follow's exit codes never collide with a shell's own (1, 2, 126, 127, 137) or with each other", () => {
     const codes = Object.values(FOLLOW_EXIT);
     for (const shell of [1, 2, 126, 127, 137]) expect(codes).not.toContain(shell as never);

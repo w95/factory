@@ -155,7 +155,7 @@ function connections(r: HealthReadings): SectionHealth {
 }
 
 const GROUP: Record<Exclude<SweepGroup["state"], "counted">, Finding> = {
-  not_listed: warn("The factory's sandbox group is not in the Render workspace, so its limit is unknown. Check RENDER_SANDBOX_GROUP_ID."),
+  not_listed: warn("The factory's sandbox group is not in the workspace, so its limit is unknown. Check RENDER_SANDBOX_GROUP_ID."),
   list_failed: warn("Render's sandbox group list could not be read, so the group's count and limit are unknown."),
   invalid_id: error("RENDER_SANDBOX_GROUP_ID is not a sandbox group id (sbg-…), so no sandbox can start. Fix it on the workflow service."),
 };
@@ -164,7 +164,7 @@ function groupFinding(group: SweepGroup): Finding | null {
   if (group.state !== "counted") return GROUP[group.state];
   const { inGroup, limit } = group;
   if (limit === "none") return null;
-  if (limit === "unreadable") return warn("Render reported a limit for the group that the factory cannot read, so the count is not judged against it.");
+  if (limit === "unreadable") return warn("The group reports a limit that the factory cannot read, so the count is not judged against it.");
   if (inGroup >= limit) return error(`${inGroup} live sandboxes fill the group's limit of ${limit}, so new turns wait.`);
   return inGroup >= Math.ceil(limit * HEALTH.sandboxWarnShare) ? warn(`${inGroup} of the group's ${limit} sandboxes are live.`) : null;
 }
