@@ -19,6 +19,7 @@ export * from "./ids";
 export * from "./job-steps";
 export * from "./llm";
 export * from "./mcp";
+export * from "./memory-limit";
 export * from "./merge-decision";
 export * from "./onboarding";
 export * from "./overrides";

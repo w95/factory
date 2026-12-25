@@ -25,6 +25,7 @@ const failedAgo = (n: number, age: number): BoardCard => ({
   stageCause: "stop",
   stageEventId: `stop:job${n}#1`,
   dismissedItem: null,
+  memoryLimitNote: null,
   prDispatched: false,
   driver: null,
   attempt: 1,

@@ -16,6 +16,7 @@ import { CRASH_POINTS, type CrashHook, type CrashPoint, noCrash } from "./crash"
 import type { TurnDeps, TurnTimings } from "./deps";
 import { jobPolicy, turnCredential } from "./connection";
 import { placeAttachments } from "./attachments";
+import { noteRaisedMemoryLimits } from "./memory-limit";
 import { runTurn, type TurnResult } from "./run-turn";
 import { connectionStore } from "../services";
 import { seedReadyBaseSnapshot } from "../dev/seed-base-snapshot";
@@ -733,6 +734,87 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
     },
     TIMEOUT,
   );
+
+  describe("a command that sets a memory limit", () => {
+    const agentRunning = (s: Scenario, command: string) => {
+      const fixture = `${api.root}/memory-${randomUUID()}.acp.jsonl`;
+      writeFileSync(fixture, readFileSync(FIXTURE, "utf8").replaceAll("test ! -e hello.txt", `${command} && test ! -e hello.txt`));
+      s.deps.sandboxEnv = { ...s.deps.sandboxEnv, FACTORY_AGENT_COMMAND: JSON.stringify(["bash", "-c", `echo $$ >> '${s.marker}'; exec bun '${FAKE_ACP_AGENT}' '${fixture}'`]) };
+      return s;
+    };
+    const attemptTypes = async (s: Scenario) => (await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt))).map((e) => e.type);
+    const notes = async (s: Scenario) => (await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt))).filter((e) => e.type === "memory_limit.raised");
+
+    test(
+      "above the sandbox's limit records one note before the turn's end, and the turn still ends done",
+      async () => {
+        const s = agentRunning(await scenario(), "node --max-old-space-size=8192 build.js");
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-memory-raised"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        expect((await notes(s)).map((e) => e.payload)).toEqual([{ turn_id: s.claimed.turn, plan: "2c-4g", raised: [{ runtime: "node", asked_mb: 8192, limit_mb: 3328 }] }]);
+        expect((await attemptTypes(s)).slice(-3)).toEqual(["memory_limit.raised", "turn.ended", "pr.dispatched"]);
+        const [job] = await pg.db.select({ note: schema.jobs.memoryLimitNote, stage: schema.jobs.stage }).from(schema.jobs).where(eq(schema.jobs.id, s.claimed.job));
+        expect(job?.note).toMatchObject({ turn: s.claimed.turn, plan: "2c-4g", raised: [{ runtime: "node", askedMb: 8192, limitMb: 3328 }] });
+        expect(job?.stage, "the note moves no stage").toBe("verifying");
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "at or under the limit records nothing",
+      async () => {
+        const s = agentRunning(await scenario(), "node --max-old-space-size=2048 build.js && java -Xmx3328m -jar a.jar");
+        expect((await runTurn(s.deps, s.claimed.turn, run("trn-memory-under"))).outcome).toBe("done");
+        expect(await notes(s)).toEqual([]);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a failing read is logged and never changes the turn's end",
+      async () => {
+        const logged: string[] = [];
+        const readFails = new Proxy(pg.db, {
+          get: (target, key, receiver) =>
+            key === "select"
+              ? (fields?: Record<string, unknown>) => {
+                  if (fields && Object.keys(fields).join() === "payload") throw new Error("the events read failed");
+                  return target.select(fields as never);
+                }
+              : Reflect.get(target, key, receiver),
+        });
+        const s = agentRunning(await scenario({ db: readFails, log: (what) => void logged.push(what) }), "node --max-old-space-size=8192 build.js");
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-memory-read-fails"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        expect(logged).toContain("could not check the turn's commands for a raised memory limit");
+        expect(await notes(s)).toEqual([]);
+        expect((await attemptTypes(s)).slice(-2)).toEqual(["turn.ended", "pr.dispatched"]);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a retried end_turn step records the note once",
+      async () => {
+        let died = false;
+        const s = agentRunning(
+          await scenario({
+            crash: async (point) => {
+              if (point !== "after-finished-ingested" || died) return;
+              died = true;
+              await noteRaisedMemoryLimits(s.deps, await loadTurnProgress(pg.db, s.claimed.turn));
+              throw new Crash("the run died after it noted the limit, before the turn's end");
+            },
+          }),
+          "GOMEMLIMIT=6GiB go test ./...",
+        );
+        const { result, runs } = await untilReturns(s.deps, s.claimed.turn);
+        expect(result.outcome).toBe("done");
+        expect(runs).toBe(2);
+        expect((await notes(s)).map((e) => e.payload)).toEqual([{ turn_id: s.claimed.turn, plan: "2c-4g", raised: [{ runtime: "go", asked_mb: 6144, limit_mb: 3328 }] }]);
+        expect((await attemptTypes(s)).filter((type) => type === "turn.ended")).toHaveLength(1);
+      },
+      TIMEOUT,
+    );
+  });
 
   test(
     "a driver killed mid-turn ends the turn failed_lost, fails the job with turn_failed, and reaps",

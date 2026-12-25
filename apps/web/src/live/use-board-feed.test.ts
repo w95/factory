@@ -19,6 +19,7 @@ const card = (n: number, over: Partial<BoardCard> = {}): BoardCard => ({
   stageCause: null,
   stageEventId: null,
   dismissedItem: null,
+  memoryLimitNote: null,
   prDispatched: false,
   driver: null,
   attempt: 1,

@@ -519,6 +519,13 @@
       "when": 1798232366729,
       "tag": "0073_clock_reads_reserved",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798232599065,
+      "tag": "0074_memory_limit_note",
+      "breakpoints": true
     }
   ]
 }

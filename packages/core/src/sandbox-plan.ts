@@ -17,6 +17,9 @@ export const SANDBOX_PLAN_SIZE: Readonly<Record<SandboxPlan, { cpus: number; mem
 
 export const DEFAULT_SANDBOX_PLAN: SandboxPlan = "2c-4g";
 
+/** The plan Render gives a sandbox created without one, as every sandbox was before plans. */
+export const RENDER_DEFAULT_SANDBOX_PLAN: SandboxPlan = "1c-2g";
+
 export function sandboxPlanLabel(plan: SandboxPlan): string {
   const { cpus, memoryGb } = SANDBOX_PLAN_SIZE[plan];
   return `${cpus} CPU, ${memoryGb} GB`;
@@ -31,6 +34,9 @@ export const sandboxPlanFor = (repoPlan: SandboxPlan | null, workspace: { sandbo
  */
 export const SANDBOX_MEMORY_RESERVE_MB = 768;
 
+/** The most memory a build tool on this plan may take, the number `sandboxMemoryEnv` hands every runtime. */
+export const sandboxMemoryLimitMb = (plan: SandboxPlan): number => SANDBOX_PLAN_SIZE[plan].memoryGb * 1024 - SANDBOX_MEMORY_RESERVE_MB;
+
 /** Every name `sandboxMemoryEnv` sets. The driver passes exactly these on to the agent and to an owner's command. */
 export const SANDBOX_MEMORY_ENV_NAMES = ["FACTORY_SANDBOX_MEMORY_MB", "FACTORY_SANDBOX_CPUS", "NODE_OPTIONS", "JAVA_TOOL_OPTIONS", "GOMEMLIMIT"] as const;
 
@@ -42,7 +48,7 @@ export const SANDBOX_MEMORY_ENV_NAMES = ["FACTORY_SANDBOX_MEMORY_MB", "FACTORY_S
 export function sandboxMemoryEnv(plan: SandboxPlan): Record<(typeof SANDBOX_MEMORY_ENV_NAMES)[number], string> {
   const { cpus, memoryGb } = SANDBOX_PLAN_SIZE[plan];
   const memoryMb = memoryGb * 1024;
-  const limitMb = memoryMb - SANDBOX_MEMORY_RESERVE_MB;
+  const limitMb = sandboxMemoryLimitMb(plan);
   return {
     FACTORY_SANDBOX_MEMORY_MB: String(memoryMb),
     FACTORY_SANDBOX_CPUS: String(cpus),

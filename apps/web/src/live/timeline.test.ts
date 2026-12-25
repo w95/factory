@@ -699,6 +699,15 @@ describe("commands", () => {
   });
 });
 
+describe("a raised memory limit", () => {
+  test("is a quiet notice on its turn naming each runtime, what was asked and the sandbox's limit", () => {
+    const start = claimed();
+    const raised = at({ type: "memory_limit.raised", payload: { turn_id: TURN, plan: "2c-4g", raised: [{ runtime: "node", asked_mb: 8192, limit_mb: 3328 }, { runtime: "jvm", asked_mb: 6144, limit_mb: 3328 }] } }, "attempt");
+    const view = foldFeed(EMPTY_VIEW, [...start, raised]);
+    expect(view.items.at(-1)).toEqual({ key: raised.cursor, at: raised.at, kind: "notice", turn: TURN, level: "info", text: "A command set Node's memory limit to 8 GB and the JVM's to 6 GB, above the sandbox's 3.2 GB." });
+  });
+});
+
 describe("the recipe's checks", () => {
   const HEAD = "a".repeat(40);
   const NEXT = "b".repeat(40);

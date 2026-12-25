@@ -99,6 +99,7 @@ bun .claude/skills/verify/checks/retention.ts     # job stopped → retention ta
 bun .claude/skills/verify/checks/health.ts     # no readings → errors and owner fix links → delivery and stale, full readings → fresh readings → hubot sees the same, no fix links, no hook
 bun .claude/skills/verify/checks/slack.ts      # /setup/slack: manifest → save credentials → connectSlack with the fake Slack → connected, checklist done → destination → signed /factory: composer, link prompt, 401 → /health lists the Slack deliveries
 bun .claude/skills/verify/checks/palette.ts       # needs a job: cmd+k → recent jobs first → type a title → Enter opens the job → ? sheet → New job focuses the task box → ? in a field stays text, cmd+k still opens → theme action → 390 px
+bun .claude/skills/verify/checks/memory-limit-note.ts # needs FACTORY_LOCAL_FIXTURE=$PWD/.claude/skills/verify/fixtures/raised-memory-limit.acp.jsonl and FACTORY_LOCAL_AGENT_DELAY_MS=1000: the recorded agent raises Node's memory limit → memory_limit.raised before turn.ended, turn still done → timeline notice → the question hides the note → answer → Inbox note with the link to the repo's sandbox size → Dismiss → rebuild-check
 ```
 
 A check waits on visible rows, so its run time follows `FACTORY_LOCAL_AGENT_DELAY_MS`. At the default 400 ms a turn takes about 30 s.

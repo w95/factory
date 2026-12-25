@@ -67,6 +67,7 @@ import { type Activity, activityOf, clip, clockEventOf, clockFactsOf, driverToke
 import { type RetryClose, retryRefusedText, type RetryRefusal } from "../jobs/refusals";
 import { type AttemptTrace, EMPTY_TRACE, traceCallEnded, traceWith } from "./attempt-trace";
 import { outcomeText, type RetryFacts } from "./format";
+import { memoryGb, raisedText } from "./memory-limit-text";
 
 export type TurnMark = { phase: "requested"; prompt: string } | { phase: "started"; sandboxId: string; credential: CredentialSource | null } | { phase: "resumed"; generation: number } | { phase: "ended"; outcome: TurnOutcome; text: string; metering: TurnMetering };
 
@@ -857,6 +858,10 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       // A superseded head's late result stays in the timeline only.
       if (!supersededHead(view.checkHeads, sha)) view.checks = { sha, at, running: false, checks, error };
       return add({ key, at, kind: "checks", sha, checks, error });
+    }
+    case "memory_limit.raised": {
+      const { turn_id, raised } = event.payload;
+      return add({ key, at, kind: "notice", turn: turn_id, level: "info", text: `A command ${raisedText(raised.map((r) => ({ runtime: r.runtime, askedMb: r.asked_mb })))}, above the sandbox's ${memoryGb(raised[0]?.limit_mb ?? 0)}.` });
     }
     case "sandbox.reserved":
       return event.payload.recipe_hash ? add({ key, at, kind: "notice", turn: null, level: "info", text: `Pinned the repository's recipe ${event.payload.recipe_hash.slice(0, 12)} for this attempt.` }) : undefined;

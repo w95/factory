@@ -5,7 +5,8 @@ import { DRIVER_IDLE_MS } from "./takeover";
 import { type Attention, boardCard, type BoardCard, type BoardRow, jobActions } from "./board";
 import { EXTERNAL_ID_MAX, JobId, RepoFullName, TurnId } from "./ids";
 import { mergeIdOf } from "./effects";
-import { INBOX_ACTIONS, INBOX_FAILED_MAX_AGE_MS, INBOX_KINDS, INBOX_RANK, inboxItemOf, inboxOf, type InboxKind, ItemKey, itemKey, itemKeyParts } from "./inbox";
+import { INBOX_ACTIONS, INBOX_FAILED_MAX_AGE_MS, INBOX_KINDS, INBOX_RANK, inboxItemOf, inboxOf, type InboxKind, isInboxNote, ItemKey, itemKey, itemKeyParts } from "./inbox";
+import type { MemoryLimitNote } from "./memory-limit";
 import { agentQuestionId } from "./questions";
 import { MAX_ATTEMPTS } from "./retry";
 import { NO_REACTOR_FAILURES } from "./reactor-failure";
@@ -56,6 +57,7 @@ const row = (over: Partial<BoardRow> = {}): BoardRow => ({
   evidence: null,
   prHead: null,
   reactorFailure: NO_REACTOR_FAILURES,
+  memoryLimitNote: null,
   ...over,
 });
 
@@ -111,6 +113,7 @@ describe("the inbox", () => {
         idle: [TURN],
         held_idle: [NOW.toISOString()],
         stuck: [NOW.toISOString()],
+        memory_limit: [TURN],
       };
       for (const kind of INBOX_KINDS)
         for (const instance of instances[kind]) expect(itemKeyParts(itemKey(kind, job, 3, instance), job), `${kind} ${instance}`).toEqual({ kind, attempt: 3, instance });
@@ -255,7 +258,7 @@ describe("the inbox", () => {
   test("questions, reviews, failed reverts, idle, held_idle and stuck items never age out", () => {
     const stageAt = new Date(NOW.getTime() - 8 * 24 * 3_600_000);
     const ended = { id: TURN, kind: "steer" as const, state: "done" as const, since: stageAt };
-    const cards: Record<Exclude<InboxKind, "failed">, BoardCard> = {
+    const cards: Record<Exclude<InboxKind, "failed" | "memory_limit">, BoardCard> = {
       question: boardCard(row({ stage: "waiting", stageAt, question: { id: agentQuestionId(TURN, 1), text: "Which name?", options: [] }, turn: { ...ended, outcome: "done" } }), NOW),
       review: boardCard(row({ stage: "pr", stageAt, pr: { number: 7, url: "https://github.com/acme/web/pull/7" }, prState: "open", observed: { state: "open", checks: { kind: "read", value: { kind: "success", names: ["test"] } }, headOwned: true, mergeable: "mergeable" }, decision: { headSha: HEAD, outcome: "would_merge", blockers: [], reasons: [] } }), NOW),
       revert_failed: boardCard(row({ stage: "merged", stageAt, watch: { at: stageAt, state: "revert_failed", detail: "FORBIDDEN", revertNumber: null, retried: false } }), NOW),
@@ -264,5 +267,57 @@ describe("the inbox", () => {
       stuck: boardCard(row({ stageAt, reactorFailure: { running: { step: "deliver_control", error: "Error: 409", n: 3, since: stageAt, at: stageAt, retryAt: NOW }, gaveUp: null } }), NOW),
     };
     for (const [kind, card] of Object.entries(cards)) expect(itemAt(card)?.kind, kind).toBe(kind as InboxKind);
+  });
+
+  describe("a memory note", () => {
+    const LATER = TurnId.parse("t-0000000000000008");
+    const DAY = 24 * 3_600_000;
+    const noteAt = new Date("2026-11-26T09:30:00Z");
+    const note = (turn: TurnId = TURN, at: Date = noteAt): MemoryLimitNote => ({ turn, plan: "2c-4g", raised: [{ runtime: "node", askedMb: 8192, limitMb: 3328 }], at });
+    const noted = (over: Partial<BoardRow> = {}) => boardCard(row({ memoryLimitNote: note(), ...over }), NOW);
+
+    test("is an item keyed on its turn, dated by the note, with only Dismiss, ranked below every kind that asks something", () => {
+      const item = itemAt(noted())!;
+      expect(item.kind).toBe("memory_limit");
+      expect(item.key).toBe(ItemKey.parse(`memory_limit:${JOB}#1:${TURN}`));
+      expect(item.since, "its age counts from the note, not the stage").toEqual(noteAt);
+      expect(INBOX_ACTIONS.memory_limit).toEqual(["dismiss"]);
+      expect(jobActions(noted().acts, OWNER).dismiss).toBe(item.key);
+      for (const kind of INBOX_KINDS) if (kind !== "memory_limit") expect(INBOX_RANK.memory_limit, kind).toBeGreaterThan(INBOX_RANK[kind]);
+      expect(isInboxNote("memory_limit")).toBe(true);
+      expect(INBOX_KINDS.filter(isInboxNote), "the only kind that never holds a job back").toEqual(["memory_limit"]);
+    });
+
+    test("shows in any stage, and only when no other subject applies", () => {
+      for (const stage of ["implementing", "waiting", "pr", "merged", "failed"] as const) expect(itemAt(noted({ stage }))?.kind, stage).toBe("memory_limit");
+      const failed = noted({ stage: "failed", stageEventId: `stop:${JOB}#1`, stageAt: since });
+      expect(itemAt(failed)?.kind, "a fresh failure wins").toBe("failed");
+      const question = noted({ stage: "waiting", question: { id: agentQuestionId(TURN, 1), text: "Which name?", options: [] }, turn: { id: TURN, kind: "start", state: "done", outcome: "done", since } });
+      expect(itemAt(question)?.kind, "a question wins").toBe("question");
+      const ended = { id: TURN, kind: "steer", state: "done", outcome: "interrupted", since } as const;
+      const interrupted = noted({ turn: ended });
+      expect(itemAt(interrupted)?.kind, "an interruption wins").toBe("idle");
+      expect(itemAt(noted({ turn: ended, dismissedItem: itemAt(interrupted)!.key })), "a dismissed subject still covers the note under it").toBeNull();
+    });
+
+    test("a dismiss hides it until a later turn raises a limit again", () => {
+      const first = itemAt(noted())!;
+      expect(itemAt(noted({ dismissedItem: first.key })), "dismissed").toBeNull();
+      expect(itemAt(noted({ dismissedItem: first.key, memoryLimitNote: note(LATER) }))?.key, "a later turn").toBe(ItemKey.parse(`memory_limit:${JOB}#1:${LATER}`));
+    });
+
+    test("ages out INBOX_FAILED_MAX_AGE_MS after the note, whatever the stage's age", () => {
+      const aged = (age: number) => noted({ stageAt: new Date(NOW.getTime() - 30 * DAY), memoryLimitNote: note(TURN, new Date(NOW.getTime() - age)) });
+      expect(itemAt(aged(INBOX_FAILED_MAX_AGE_MS))?.kind, "exactly the age").toBe("memory_limit");
+      expect(itemAt(aged(INBOX_FAILED_MAX_AGE_MS + 1)), "a millisecond past it").toBeNull();
+      const oldFailure = noted({ stage: "failed", stageEventId: `stop:${JOB}#1`, stageAt: new Date(NOW.getTime() - 8 * DAY), memoryLimitNote: note(TURN, new Date(NOW.getTime() - DAY)) });
+      expect(itemAt(oldFailure)?.kind, "an aged-out failure leaves its fresh note").toBe("memory_limit");
+    });
+
+    test("sorts after everything else, however old", () => {
+      const old = noted({ id: JobId.parse("dashboard:00000000-0000-4000-8000-000000000001"), memoryLimitNote: note(TURN, new Date(NOW.getTime() - 6 * 24 * 3_600_000)) });
+      const failed = boardCard(row({ stage: "failed", stageEventId: `stop:${JOB}#1`, stageAt: since }), NOW);
+      expect(inboxOf([old, failed], NOW).map((item) => item.kind)).toEqual(["failed", "memory_limit"]);
+    });
   });
 });

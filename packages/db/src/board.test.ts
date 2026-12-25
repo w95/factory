@@ -174,6 +174,7 @@ describeDb("the board read past its limit", () => {
     const [failed, asked, review, idle, revert, quiet] = [await claim("Old failure"), await claim("Old question"), await claim("Old review"), await claim("Old interruption"), await claim("Old failed revert"), await claim("Old and quiet")];
     const [held, busy] = [await claim("Old hold, idle past DRIVER_IDLE_MS"), await claim("Old hold, its driver just acted")];
     const [lastWeek, atTheAge] = [await claim("Failed six days ago"), await claim("Failed exactly INBOX_FAILED_MAX_AGE_MS ago")];
+    const [noted, staleNote] = [await claim("Merged long ago, its memory note six days old"), await claim("Merged long ago, its memory note past INBOX_FAILED_MAX_AGE_MS")];
     for (let i = 0; i < BOARD_LIMIT; i++) await claim(`Recent ${i}`);
     const set = (job: string, values: Partial<typeof jobs.$inferInsert>) => pg.db.update(jobs).set({ stageAt: old, ...values }).where(eq(jobs.id, job));
     await set(failed.job, { stage: "failed", stageEventId: "turn_failed:old" });
@@ -186,10 +187,13 @@ describeDb("the board read past its limit", () => {
     await set(revert.job, { stage: "merged" });
     await pg.db.insert(merges).values({ job: revert.job, attempt: 1, number: 7, sha: "b".repeat(40), via: "factory", at: old, watchState: "revert_failed", watchDetail: "conflict" });
     await set(quiet.job, { stage: "merged" });
+    const note = (turn: typeof noted.turn, age: number) => ({ turn, plan: "2c-4g" as const, raised: [{ runtime: "node" as const, askedMb: 8192, limitMb: 3328 }], at: new Date(now.getTime() - age).toISOString() });
+    await set(noted.job, { stage: "merged", memoryLimitNote: note(noted.turn, 6 * 24 * 3_600_000) });
+    await set(staleNote.job, { stage: "merged", memoryLimitNote: note(staleNote.turn, INBOX_FAILED_MAX_AGE_MS + 60_000) });
     await set(held.job, { stage: "implementing", driver: "user:alice", driverSince: old, driverActiveAt: old });
     await set(busy.job, { stage: "implementing", driver: "user:alice", driverSince: old, driverActiveAt: new Date() });
 
-    const expected = [asked, review, idle, revert, held, lastWeek, atTheAge].map((c) => c.job).sort();
+    const expected = [asked, review, idle, revert, held, lastWeek, atTheAge, noted].map((c) => c.job).sort();
     expect(await inboxJobs(10_000), "every item, read without a limit").toEqual(expected);
     expect(await inboxJobs(), "the same items under the board limit").toEqual(expected);
     const board = await listBoard(pg.db, BOARD_LIMIT, now);
@@ -197,6 +201,7 @@ describeDb("the board read past its limit", () => {
     expect(board.some((row) => row.id === failed.job), "an old failed job with nothing else for a person stays off").toBe(false);
     expect(board.some((row) => row.id === quiet.job), "an old job with nothing for a person stays off").toBe(false);
     expect(board.some((row) => row.id === busy.job), "a hold whose driver is active is not an item").toBe(false);
+    expect(board.some((row) => row.id === staleNote.job), "an aged-out memory note stays off").toBe(false);
   }, 60_000);
 });
 

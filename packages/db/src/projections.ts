@@ -25,6 +25,7 @@ import {
   memberInvited,
   memberJoined,
   memberRemoved,
+  memoryLimitRaised,
   mergeApproved,
   mergeDecided,
   mergeRecorded,
@@ -49,6 +50,7 @@ import {
 import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
 import type { Db, Tx } from "./pool";
 import { type QuestionRow, questionRow } from "./question";
+import { memoryLimitNoteRow } from "./memory-limit";
 import { reactorFailureOfPayload, reactorFailureRow, reactorFailuresOf } from "./reactor-failures";
 import { EVENT_COLUMNS, type LogEvent } from "./read";
 import { boardFactsProjection } from "./board-facts";
@@ -90,7 +92,7 @@ export const ATTEMPT_RESET = {
   driverActiveAt: null,
 } as const satisfies Partial<typeof jobs.$inferInsert>;
 
-export const JOB_WIDE = ["id", "source", "key", "title", "repo", "stage", "stageAt", "stageEventId", "attempt", "task", "harness", "model", "harnessFrom", "mcpServers", "attachments", "claimedAt", "archivedAt", "claimTx", "turnActivityAt", "factsVersion"] as const satisfies readonly (keyof typeof jobs.$inferInsert)[];
+export const JOB_WIDE = ["id", "source", "key", "title", "repo", "stage", "stageAt", "stageEventId", "attempt", "task", "harness", "model", "harnessFrom", "mcpServers", "attachments", "claimedAt", "archivedAt", "claimTx", "turnActivityAt", "factsVersion", "memoryLimitNote"] as const satisfies readonly (keyof typeof jobs.$inferInsert)[];
 
 export const ofCurrentAttempt = (job: JobId, attempt: AttemptNumber) => and(eq(jobs.id, job), eq(jobs.attempt, attempt));
 
@@ -265,6 +267,9 @@ const jobsProjection: Projection = {
         await tx.update(jobs).set({ reactorFailure: reactorFailureRow(foldReactorFailure(reactorFailuresOf(row.failures), change)) }).where(ofCurrentAttempt(job, attempt));
         return;
       }
+      case memoryLimitRaised.type:
+        await tx.update(jobs).set({ memoryLimitNote: memoryLimitNoteRow(event.payload, event.createdAt) }).where(eq(jobs.id, attemptKey(event).job));
+        return;
       case attemptRetryRefused.type: {
         const { from, request_id } = attemptRetryRefused.payload.parse(event.payload);
         await tx

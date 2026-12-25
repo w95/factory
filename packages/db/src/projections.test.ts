@@ -1,5 +1,5 @@
 import { actorOf, agentQuestionId, AttemptNumber, CommandId, controlIdOf, RepoFullName, SandboxId, factoryEventId, type JobId, jobId, reportMoveId, settleMoveId, type StageMove, TurnId } from "@factory/core";
-import { checksFinished, checksStarted, answerRecorded, attemptStarted, attentionDismissed, commandRequested, controlRequested, driverChanged, baseRefreshed, jobClaimed, jobStageChanged, prFailed, prOpened, reactorFailed, reactorRecovered, sandboxAttached, workspacePrepared } from "@factory/events";
+import { checksFinished, checksStarted, answerRecorded, attemptStarted, attentionDismissed, commandRequested, controlRequested, driverChanged, baseRefreshed, jobClaimed, jobStageChanged, memoryLimitRaised, prFailed, prOpened, reactorFailed, reactorRecovered, sandboxAttached, workspacePrepared } from "@factory/events";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
@@ -81,6 +81,7 @@ describeDb("jobs projection", () => {
       retry: null,
       dismissedItem: null,
       reactorFailure: null,
+      memoryLimitNote: null,
       driver: null,
       driverSince: null,
       driverActiveAt: null,
@@ -341,6 +342,25 @@ describeDb("jobs projection", () => {
     await pg.db.update(jobs).set({ dismissedItem: null }).where(eq(jobs.id, id));
     await rebuild(pg.db);
     expect((await row(id))?.dismissedItem, "db:rebuild").toBe(key as never);
+  });
+
+  test("memory_limit.raised sets jobs.memory_limit_note to the newest turn's, a retry keeps it, and db:rebuild reproduces it", async () => {
+    const id = newJob();
+    const raised = (turn: TurnId, attempt: number, askedMb: number) =>
+      pg.db.transaction((tx) => insertEvents(tx, attemptStream(id, AttemptNumber.parse(attempt)), [{ type: memoryLimitRaised, source, payload: { turn_id: turn, plan: "2c-4g", raised: [{ runtime: "node", asked_mb: askedMb, limit_mb: 3328 }] }, idempotencyKey: `memory-limit:${turn}` }]));
+    await pg.db.transaction(async (tx) => {
+      await claim(tx, id, `FAC-${id.slice(-8)}`);
+      await startAttempt(tx, id, 1);
+    });
+    expect((await row(id))?.memoryLimitNote, "a job starts without a note").toBeNull();
+    const [first] = await raised(turnOf("e"), 1, 8192);
+    expect((await row(id))?.memoryLimitNote).toEqual({ turn: turnOf("e"), plan: "2c-4g", raised: [{ runtime: "node", askedMb: 8192, limitMb: 3328 }], at: first!.createdAt.toISOString() });
+    await pg.db.transaction((tx) => moveStageNow(tx, id, { stage: "failed", eventId: settleMoveId("stop", id, 1) }));
+    await retryFailedJob(pg.db, id);
+    expect((await row(id))?.memoryLimitNote?.turn, "the note is the repo's, so attempt 2 keeps it").toBe(turnOf("e"));
+    await raised(turnOf("f"), 2, 6144);
+    expect((await row(id))?.memoryLimitNote).toMatchObject({ turn: turnOf("f"), raised: [{ askedMb: 6144 }] });
+    expect((await checkRebuild(pg.db)).tables.find((t) => t.table === "jobs")!.differing[id], "db:rebuild --check").toBeUndefined();
   });
 
   test("reactor.failed sets jobs.reactor_failure, reactor.recovered clears a running failure but not a give-up, attempt 1's late failure changes no row, and db:rebuild reproduces it", async () => {
