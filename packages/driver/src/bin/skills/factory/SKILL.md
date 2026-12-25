@@ -1,6 +1,6 @@
 ---
 name: factory
-description: The software factory's standing rules for this turn. Stage reports, what to do when blocked, proof before request_pr, page checks with agent-browser and screenshots, when to use poteto-mode, and the files you must never edit. Read it before you start work in a factory checkout.
+description: The software factory's standing rules for this turn. Stage reports, what to do when blocked, proof before request_pr, never raising a memory limit, page checks with agent-browser and screenshots, when to use poteto-mode, and the files you must never edit. Read it before you start work in a factory checkout.
 ---
 
 # Working for the software factory
@@ -47,6 +47,10 @@ When you are blocked:
 3. Put what you ran and what you saw in the assessment. Say which checks you could not run and why.
 
 Then call `request_pr` once, with a title, a body and your assessment, and end your turn.
+
+## Never raise a memory limit
+
+The sandbox already sets the memory limit of build tools to the most its size allows. `FACTORY_SANDBOX_MEMORY_MB` and `FACTORY_SANDBOX_CPUS` say its size. Never raise a memory limit yourself, for example with `--max-old-space-size`, `-Xmx` or `GOMEMLIMIT`. A limit above the sandbox's memory freezes the sandbox, and the work is lost. If a build runs out of memory, say so in your report, so the owner can give the repo a larger sandbox.
 
 ## Check pages in the browser
 

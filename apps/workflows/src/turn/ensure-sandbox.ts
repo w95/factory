@@ -1,4 +1,4 @@
-import { type CredentialSource, type RepoFullName, SANDBOX_IDLE_TAIL_MS, type SandboxId, sandboxCredential, type SnapshotId, type TurnProgress } from "@factory/core";
+import { type CredentialSource, type RepoFullName, SANDBOX_IDLE_TAIL_MS, type SandboxId, sandboxCredential, sandboxMemoryEnv, type SnapshotId, type TurnProgress } from "@factory/core";
 import { loadTurnProgress, recordTurnFact } from "@factory/db";
 import type { NetworkPolicy, SandboxInfo, SandboxStatus } from "@factory/sandbox";
 import { FACTORY_ROOT } from "@factory/driver/host";
@@ -34,7 +34,7 @@ export async function attachSandbox(deps: TurnDeps, p: TurnProgress, name: strin
     snapshotId = current.snapshotId;
   } else {
     const plan = p.sandbox.state === "reserved" ? p.sandbox.plan : null;
-    const made = await createFromReadySnapshot(deps, { name, networkPolicy: policy, ...(plan && { plan }), env: deps.sandboxEnv, idleTimeoutSeconds: IDLE_TIMEOUT_SECONDS, timeoutSeconds: JOB_SANDBOX_TIMEOUT_SECONDS }, warmOf(p));
+    const made = await createFromReadySnapshot(deps, { name, networkPolicy: policy, ...(plan && { plan }), env: { ...(plan && sandboxMemoryEnv(plan)), ...deps.sandboxEnv }, idleTimeoutSeconds: IDLE_TIMEOUT_SECONDS, timeoutSeconds: JOB_SANDBOX_TIMEOUT_SECONDS }, warmOf(p));
     if (made.kind === "no_snapshot") return made;
     ({ sandbox, snapshotId } = made);
     deps.log("sandbox created", { name, sandboxId: sandbox.id, from: made.from, snapshotId });

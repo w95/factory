@@ -1,6 +1,6 @@
 # Proposal: sandbox size, checkpoints and the upgrade question
 
-Status: slices 1, 3 and 4 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
+Status: slices 1, 2, 3 and 4 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
 
 ## Why
 
@@ -141,7 +141,7 @@ If a turn's command line sets a memory limit above the factory's (for example `-
 Each slice is one pull request and is useful alone.
 
 1. Sandbox size and pricing by size. **Built.**
-2. Memory limits: the `env` values and the factory skill rule.
+2. Memory limits: the `env` values and the factory skill rule. **Built.**
 3. Frozen detection, and the question with "upgrade and start over" and "keep stopped". **Built.**
 4. Checkpoints to the `-wip` branch, linked worktrees included. **Built.**
 5. "Upgrade and migrate the files", and the agent's `request_larger_sandbox` tool.

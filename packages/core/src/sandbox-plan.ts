@@ -35,3 +35,30 @@ export const largerSandboxPlans = (plan: SandboxPlan | null): SandboxPlan[] => S
 export const nextSandboxPlan = (plan: SandboxPlan | null): SandboxPlan | null => largerSandboxPlans(plan)[0] ?? null;
 
 export const isLargerSandboxPlan = (current: SandboxPlan | null, candidate: SandboxPlan): boolean => largerSandboxPlans(current).includes(candidate);
+
+/**
+ * Memory a sandbox keeps free of build tools: the OS, the driver and the agent itself, plus the part of the plan's
+ * memory the machine never sees (a 4 GB sandbox reports about 3.9 GB).
+ */
+export const SANDBOX_MEMORY_RESERVE_MB = 768;
+
+/** Every name `sandboxMemoryEnv` sets. The driver passes exactly these on to the agent and to an owner's command. */
+export const SANDBOX_MEMORY_ENV_NAMES = ["FACTORY_SANDBOX_MEMORY_MB", "FACTORY_SANDBOX_CPUS", "NODE_OPTIONS", "JAVA_TOOL_OPTIONS", "GOMEMLIMIT"] as const;
+
+/**
+ * What a sandbox on this plan tells its build tools: its size, and for each runtime with a memory limit of its own, the
+ * most the plan can give it. Node stops at about 2 GB and the JVM at a quarter of the memory unless told otherwise, and
+ * Go has no limit, so its collector is told where to start working harder. The agent never has to raise one.
+ */
+export function sandboxMemoryEnv(plan: SandboxPlan): Record<(typeof SANDBOX_MEMORY_ENV_NAMES)[number], string> {
+  const { cpus, memoryGb } = SANDBOX_PLAN_SIZE[plan];
+  const memoryMb = memoryGb * 1024;
+  const limitMb = memoryMb - SANDBOX_MEMORY_RESERVE_MB;
+  return {
+    FACTORY_SANDBOX_MEMORY_MB: String(memoryMb),
+    FACTORY_SANDBOX_CPUS: String(cpus),
+    NODE_OPTIONS: `--max-old-space-size=${limitMb}`,
+    JAVA_TOOL_OPTIONS: `-Xmx${limitMb}m`,
+    GOMEMLIMIT: `${limitMb}MiB`,
+  };
+}
