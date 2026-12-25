@@ -1,6 +1,6 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/migrations/001_event_log.sql@21ce196
 import type { ActorId, AttachmentMeta, Autonomy, ControlReason, SlackKind, SlackMessageState, BaseSnapshotBuildId, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, McpServerName, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SandboxGroupId, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
-import { CONNECTED_SOURCES, HARNESS_FROM, HARNESS_IDS, SANDBOX_USD_PER_HOUR, SEAT_STATES } from "@factory/core";
+import { CONNECTED_SOURCES, DEFAULT_SANDBOX_PLAN, HARNESS_FROM, HARNESS_IDS, SANDBOX_PLANS, SANDBOX_USD_PER_HOUR, type SandboxPlan, SEAT_STATES } from "@factory/core";
 import { CLOCK_TYPES, HUMAN_TYPES } from "@factory/events";
 import { sql } from "drizzle-orm";
 import type { PrFold } from "./pr-fold";
@@ -15,6 +15,7 @@ export const CLOCK_TYPE_LIST = sql.raw(CLOCK_TYPES.map((type) => `'${type}'`).jo
 
 const SEAT_STATE_LIST = sql.raw(SEAT_STATES.map((state) => `'${state}'`).join(", "));
 const HARNESS_LIST = sql.raw(HARNESS_IDS.map((harness) => `'${harness}'`).join(", "));
+const SANDBOX_PLAN_LIST = sql.raw(SANDBOX_PLANS.map((plan) => `'${plan}'`).join(", "));
 const HARNESS_FROM_LIST = sql.raw(HARNESS_FROM.map((from) => `'${from}'`).join(", "));
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" });
@@ -56,6 +57,7 @@ export const repos = pgTable(
     defaultHarness: text("default_harness").$type<HarnessId>(),
     defaultModel: text("default_model"),
     requireBugbot: boolean("require_bugbot").notNull().default(false),
+    sandboxPlan: text("sandbox_plan").$type<SandboxPlan>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -63,6 +65,7 @@ export const repos = pgTable(
     check("repos_max_running", sql`${t.maxRunning} > 0`),
     check("repos_default_harness", sql`${t.defaultHarness} in (${HARNESS_LIST})`),
     check("repos_default_model", sql`${t.defaultModel} is null or ${t.defaultHarness} is not null`),
+    check("repos_sandbox_plan", sql`${t.sandboxPlan} in (${SANDBOX_PLAN_LIST})`),
   ],
 );
 
@@ -78,6 +81,7 @@ export const settings = pgTable(
     defaultModel: text("default_model"),
     maxRunning: integer("max_running").notNull(),
     computeUsdPerHour: doublePrecision("compute_usd_per_hour").notNull().default(SANDBOX_USD_PER_HOUR),
+    sandboxPlan: text("sandbox_plan").$type<SandboxPlan>().notNull().default(DEFAULT_SANDBOX_PLAN),
     updatedBy: text("updated_by").$type<ActorId>(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -86,6 +90,7 @@ export const settings = pgTable(
     check("settings_default_harness", sql`${t.defaultHarness} in (${HARNESS_LIST})`),
     check("settings_max_running", sql`${t.maxRunning} > 0`),
     check("settings_compute_rate", sql`${t.computeUsdPerHour} >= 0`),
+    check("settings_sandbox_plan", sql`${t.sandboxPlan} in (${SANDBOX_PLAN_LIST})`),
   ],
 );
 

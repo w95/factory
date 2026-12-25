@@ -4,13 +4,13 @@ import { renderToString } from "react-dom/server";
 import { SpendSplitCard } from "./spend-split-card";
 
 const tokens = { input: 12_000, output: 300, cacheRead: 0, cacheWrite: 0 };
-const line = (over: Partial<SpendLine>): SpendLine => ({ model: NO_MODEL_SPEND, computeSeconds: 0, turns: 0, ...over });
+const line = (over: Partial<SpendLine>): SpendLine => ({ model: NO_MODEL_SPEND, billableSeconds: 0, turns: 0, ...over });
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 test("the total marks the compute estimate with ~ and Estimate, and names the turns it leaves out", () => {
-  const priced = line({ model: { usd: 0.5, tokens, unpricedTokens: null, unmeteredTurns: 0 }, computeSeconds: 3600, turns: 2 });
+  const priced = line({ model: { usd: 0.5, tokens, unpricedTokens: null, unmeteredTurns: 0 }, billableSeconds: 3600, turns: 2 });
   const codex = line({ model: { usd: null, tokens, unpricedTokens: tokens, unmeteredTurns: 1 }, turns: 3 });
-  const total = line({ model: { usd: 0.5, tokens, unpricedTokens: tokens, unmeteredTurns: 1 }, computeSeconds: 3600, turns: 5 });
+  const total = line({ model: { usd: 0.5, tokens, unpricedTokens: tokens, unmeteredTurns: 1 }, billableSeconds: 3600, turns: 5 });
   const html = text(renderToString(<SpendSplitCard total={total} usdPerHour={0.5} groupings={[{ id: "harness", label: "Harness", groups: [{ id: "claude", label: "Claude Code", line: priced }, { id: "codex", label: "Codex", line: codex }] }]} />));
   expect(html).toContain("~$1.00");
   expect(html).toContain("Estimate");

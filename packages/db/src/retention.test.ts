@@ -254,8 +254,8 @@ describeDb("retention on Postgres", () => {
     ];
     const summaries = () => Promise.all(periods.map((period) => spendSummary(pg.db, period, period.to)));
     const before = await summaries();
-    expect(before[1]!.total.computeSeconds, "the second period cuts through the idle tail").toBeGreaterThan(0);
-    expect(before[1]!.total.computeSeconds).toBeLessThan(before[0]!.total.computeSeconds);
+    expect(before[1]!.total.billableSeconds, "the second period cuts through the idle tail").toBeGreaterThan(0);
+    expect(before[1]!.total.billableSeconds).toBeLessThan(before[0]!.total.billableSeconds);
 
     expect(await retainJob(pg.db, c.job, later(8), policy)).toBe("archived");
     expect(await retainJob(pg.db, c.job, later(99), policy)).toBe("pruned");
@@ -265,7 +265,7 @@ describeDb("retention on Postgres", () => {
     const ofModel = (await spendSummary(pg.db, periods[0]!, periods[0]!.to)).byModel.find((g) => g.model === "claude-spend");
     expect(ofModel?.line.model).toEqual({ usd: 0.25, tokens: { input: 120, output: 30, cacheRead: 7, cacheWrite: 2 }, unpricedTokens: null, unmeteredTurns: 0 });
     expect(ofModel?.line.turns).toBe(1);
-    expect(ofModel?.line.computeSeconds, "the sandbox time stays on the job's model").toBe(awakeSeconds((await loadPrunedJob(pg.db, c.job))!.spend.awake, periods[0]!.to.getTime(), periods[0]!.from.getTime()));
+    expect(ofModel?.line.billableSeconds, "the sandbox time stays on the job's model").toBe(awakeSeconds((await loadPrunedJob(pg.db, c.job))!.spend.awake, periods[0]!.to.getTime(), periods[0]!.from.getTime()));
     await expectReplayMatches();
   });
 
@@ -304,7 +304,7 @@ describeDb("retention on Postgres", () => {
     await pg.db.execute(sql`update events set created_at = now() - interval '1 day' where job = ${c.job} and type = 'sandbox.released'`);
     await settle(c.job);
     const period: Period = { from: new Date(Date.now() - 3 * DAY), to: new Date() };
-    const computeOf = async () => (await spendSummary(pg.db, period, period.to)).byModel.find((g) => g.model === "claude-orphan")?.line.computeSeconds ?? 0;
+    const computeOf = async () => (await spendSummary(pg.db, period, period.to)).byModel.find((g) => g.model === "claude-orphan")?.line.billableSeconds ?? 0;
     const inPeriod = (awake: Parameters<typeof awakeSeconds>[0]) => awakeSeconds(awake, period.to.getTime(), period.from.getTime());
 
     const live = (await jobSpends(pg.db, [{ id: c.job, attempt: c.attempt }])).get(c.job)!;

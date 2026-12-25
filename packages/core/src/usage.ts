@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { runLifetimeMs } from "./dispatch";
+import { SANDBOX_PLAN_SIZE, SandboxPlan } from "./sandbox-plan";
 
 export interface TurnTokens {
   input: number;
@@ -61,39 +62,52 @@ export const SANDBOX_CPU_USD_PER_ACTIVE_HOUR = 0.12;
 export const SANDBOX_2GB_MEMORY_USD_PER_HOUR = 0.038;
 export const SANDBOX_USD_PER_HOUR = SANDBOX_CPU_USD_PER_ACTIVE_HOUR + SANDBOX_2GB_MEMORY_USD_PER_HOUR;
 
+function listUsdPerHour(plan: SandboxPlan): number {
+  const { cpus, memoryGb } = SANDBOX_PLAN_SIZE[plan];
+  return cpus * SANDBOX_CPU_USD_PER_ACTIVE_HOUR + (memoryGb / 2) * SANDBOX_2GB_MEMORY_USD_PER_HOUR;
+}
+
+/** How many times the compute rate one hour on this plan costs. The rate is the price of the smallest plan, which is also what an attempt reserved before plans existed ran on. */
+export const sandboxRateFactor = (plan: SandboxPlan | undefined): number => (plan ? listUsdPerHour(plan) / SANDBOX_USD_PER_HOUR : 1);
+
 export type ClockKey = `turn:${string}` | `command:${string}` | `checks:${string}` | `attached:${number}`;
 
 export interface ClockSpan {
   from: number;
   to: number | null;
   sandbox: "job" | "checks";
+  plan?: SandboxPlan | undefined;
 }
 
 export interface SandboxClock {
   spans: Readonly<Record<ClockKey, ClockSpan>>;
   releasedAt: number | null;
+  plan?: SandboxPlan | undefined;
 }
 
 export const NO_SANDBOX_CLOCK: SandboxClock = { spans: {}, releasedAt: null };
 
-export type ClockFact = { kind: "began"; key: ClockKey; at: number; sandbox: ClockSpan["sandbox"] } | { kind: "ended"; key: ClockKey; at: number } | { kind: "released"; at: number };
+export type ClockFact = { kind: "began"; key: ClockKey; at: number; sandbox: ClockSpan["sandbox"] } | { kind: "ended"; key: ClockKey; at: number } | { kind: "released"; at: number } | { kind: "sized"; plan: SandboxPlan };
 
 export function clockWith(clock: SandboxClock, fact: ClockFact): SandboxClock {
   switch (fact.kind) {
     case "began":
-      return clock.spans[fact.key] ? clock : { ...clock, spans: { ...clock.spans, [fact.key]: { from: fact.at, to: null, sandbox: fact.sandbox } } };
+      return clock.spans[fact.key] ? clock : { ...clock, spans: { ...clock.spans, [fact.key]: { from: fact.at, to: null, sandbox: fact.sandbox, ...(clock.plan && { plan: clock.plan }) } } };
     case "ended": {
       const span = clock.spans[fact.key];
       return span ? { ...clock, spans: { ...clock.spans, [fact.key]: { ...span, to: fact.at } } } : clock;
     }
     case "released":
       return { ...clock, releasedAt: clock.releasedAt ?? fact.at };
+    case "sized":
+      return { ...clock, plan: fact.plan };
   }
 }
 
 export interface AwakeWindow {
   from: number;
   to: number | null;
+  plan?: SandboxPlan | undefined;
 }
 
 export function awakeWindows(clock: SandboxClock): AwakeWindow[] {
@@ -103,13 +117,13 @@ export function awakeWindows(clock: SandboxClock): AwakeWindow[] {
   for (const span of Object.values(clock.spans)) {
     const to = released(span.to === null ? null : span.to + (span.sandbox === "job" ? SANDBOX_IDLE_TAIL_MS : 0));
     if (to !== null && to <= span.from) continue;
-    (span.sandbox === "job" ? job : checks).push({ from: span.from, to });
+    (span.sandbox === "job" ? job : checks).push({ from: span.from, to, ...(span.plan && { plan: span.plan }) });
   }
   job.sort((a, b) => a.from - b.from);
   const merged: AwakeWindow[] = [];
   for (const window of job) {
     const open = merged.at(-1);
-    if (open && (open.to === null || window.from <= open.to)) open.to = open.to === null || window.to === null ? null : Math.max(open.to, window.to);
+    if (open && open.plan === window.plan && (open.to === null || window.from <= open.to)) open.to = open.to === null || window.to === null ? null : Math.max(open.to, window.to);
     else merged.push({ ...window });
   }
   return [...merged, ...checks];
@@ -118,16 +132,25 @@ export function awakeWindows(clock: SandboxClock): AwakeWindow[] {
 export const awakeSeconds = (windows: readonly AwakeWindow[], now: number, since = Number.NEGATIVE_INFINITY): number =>
   Math.round(windows.reduce((ms, w) => ms + Math.max(0, Math.min(w.to ?? now, now) - Math.max(w.from, since)), 0) / 1000);
 
-export const computeSeconds = (clock: SandboxClock, now: number): number => awakeSeconds(awakeWindows(clock), now);
+/** Awake time counted at the compute rate: a second on a larger plan counts as many seconds as that plan costs more. */
+export const billableSeconds = (windows: readonly AwakeWindow[], now: number, since = Number.NEGATIVE_INFINITY): number =>
+  Math.round(windows.reduce((ms, w) => ms + Math.max(0, Math.min(w.to ?? now, now) - Math.max(w.from, since)) * sandboxRateFactor(w.plan), 0) / 1000);
+
+export interface ComputeUse {
+  seconds: number;
+  billableSeconds: number;
+}
+
+export const computeUse = (windows: readonly AwakeWindow[], now: number): ComputeUse => ({ seconds: awakeSeconds(windows, now), billableSeconds: billableSeconds(windows, now) });
 
 export const jobAwake = (attempts: readonly SandboxClock[]): AwakeWindow[] => attempts.flatMap(awakeWindows);
 
-export const SettledWindow = z.object({ from: z.number(), to: z.number() });
+export const SettledWindow = z.object({ from: z.number(), to: z.number(), plan: SandboxPlan.optional() });
 export type SettledWindow = z.infer<typeof SettledWindow>;
 
 export const settledAwake = (windows: readonly AwakeWindow[]): readonly SettledWindow[] | null => (windows.every((w): w is SettledWindow => w.to !== null) ? windows : null);
 
-export const computeUsd = (seconds: number, usdPerHour: number): number => (seconds / 3600) * usdPerHour;
+export const computeUsd = (billableSeconds: number, usdPerHour: number): number => (billableSeconds / 3600) * usdPerHour;
 
 export interface JobSpend {
   model: ModelSpend;

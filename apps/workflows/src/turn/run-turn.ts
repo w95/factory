@@ -1,5 +1,5 @@
 import { attachmentsNote, withAttachmentsNote, nextTurnStep, openPrKey, type SandboxId, type TaskAttempt, TURN_DEADLINE_MS, type TurnId, type TurnOutcome, turnPrompt, type TurnProgress, type TurnStep } from "@factory/core";
-import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadPrHandoff, loadRepoRecipe, loadTurnProgress, recordPrResult, recordTurnFact, stopRequested, turnCostUsd } from "@factory/db";
+import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadPrHandoff, loadRepoRecipe, loadTurnProgress, recordPrResult, recordTurnFact, repoSandboxPlan, stopRequested, turnCostUsd } from "@factory/db";
 import { TASK_MAX } from "@factory/events";
 import { driverHost, type TurnAuth, type TurnInputFields, turnInputIssue, type TurnMcp } from "@factory/driver/host";
 import { classify, type Failure } from "../failure";
@@ -122,7 +122,8 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
   switch (step.kind) {
     case "reserve_sandbox": {
       const recipeHash = (await loadRepoRecipe(db, p.job.repo))?.recipe?.hash ?? null;
-      if ((await recordTurnFact(db, p, { kind: "sandbox_reserved", name: step.name, recipeHash })) === "recorded") await crash("after-reserve");
+      const plan = await repoSandboxPlan(db, p.job.repo);
+      if ((await recordTurnFact(db, p, { kind: "sandbox_reserved", name: step.name, recipeHash, plan })) === "recorded") await crash("after-reserve");
       return;
     }
     case "attach_sandbox": {

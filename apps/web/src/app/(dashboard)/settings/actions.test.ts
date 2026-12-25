@@ -33,7 +33,7 @@ const { saveSettings } = await import("./actions");
 
 const formOf = (fields: Record<string, string>) => {
   const form = new FormData();
-  for (const [name, value] of Object.entries({ requestId: randomUUID(), revision: "0", defaultHarness: "claude", defaultModel: "", maxRunning: "3", computeUsdPerHour: "0.158", ...fields })) form.set(name, value);
+  for (const [name, value] of Object.entries({ requestId: randomUUID(), revision: "0", defaultHarness: "claude", defaultModel: "", maxRunning: "3", computeUsdPerHour: "0.158", sandboxPlan: "2c-4g", ...fields })) form.set(name, value);
   return form;
 };
 
@@ -61,9 +61,9 @@ describeDb("the Settings page's action", () => {
 
   test("the owner's save asks for change_settings, writes the row, and records one change", async () => {
     await connectCodex();
-    expect(await saveSettings({ kind: "idle" }, formOf({ defaultHarness: "codex", defaultModel: "gpt-6.2-sol", maxRunning: "5", computeUsdPerHour: "0.25" }))).toEqual({ kind: "saved" });
+    expect(await saveSettings({ kind: "idle" }, formOf({ defaultHarness: "codex", defaultModel: "gpt-6.2-sol", maxRunning: "5", computeUsdPerHour: "0.25", sandboxPlan: "4c-8g" }))).toEqual({ kind: "saved" });
     expect(asked).toEqual(["change_settings"]);
-    expect(await loadSettings(database!.db)).toEqual({ defaultHarness: "codex", defaultModel: "gpt-6.2-sol", maxRunning: 5, computeUsdPerHour: 0.25 });
+    expect(await loadSettings(database!.db)).toEqual({ defaultHarness: "codex", defaultModel: "gpt-6.2-sol", maxRunning: 5, computeUsdPerHour: 0.25, sandboxPlan: "4c-8g" });
     expect(await facts()).toHaveLength(1);
   });
 
@@ -89,6 +89,7 @@ describeDb("the Settings page's action", () => {
     [{ computeUsdPerHour: "" }, "Enter a price in dollars an hour.", "computeUsdPerHour"],
     [{ computeUsdPerHour: "-0.1" }, "The compute rate cannot be negative.", "computeUsdPerHour"],
     [{ computeUsdPerHour: "1,000.5" }, "Enter a price in dollars an hour.", "computeUsdPerHour"],
+    [{ sandboxPlan: "3c-6g" }, "Pick a sandbox size.", "sandboxPlan"],
     [{ defaultHarness: "codex" }, "Codex is not connected, so jobs from issues would fail on it. Connect it under Harnesses, or pick another harness.", "defaultHarness"],
   ] as const)("refuses %p with a reason on its field and writes nothing", async (fields, message, field) => {
     expect(await saveSettings({ kind: "idle" }, formOf(fields))).toEqual({ kind: "error", message, field });

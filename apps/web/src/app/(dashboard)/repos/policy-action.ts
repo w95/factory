@@ -9,7 +9,7 @@ import { db, tasks } from "../../../services";
 import { harnessConnected, unconnectedDefault } from "../../../jobs/start-job";
 import { REPOS_PATH } from "./result";
 
-export type RepoPolicyField = "autonomy" | "maxRunning" | "defaultHarness" | "defaultModel" | "requireBugbot";
+export type RepoPolicyField = "autonomy" | "maxRunning" | "defaultHarness" | "defaultModel" | "requireBugbot" | "sandboxPlan";
 /**
  * `stale`: the policy changed in another tab since this form loaded, so this save would undo that change. `saved` and
  * `unchanged` carry the policy as it now stands and its revision, read under the save's lock, which the form adopts.
@@ -30,6 +30,7 @@ const policyOf = (form: FormData) =>
     defaultHarness: form.get("defaultHarness") || null,
     defaultModel: form.get("defaultModel") || null,
     requireBugbot: form.get("requireBugbot") === "on",
+    sandboxPlan: form.get("sandboxPlan") || null,
   });
 
 /** A raised cap frees slots, and a changed autonomy or Bugbot requirement changes the merge decision of the repo's open pull requests. */

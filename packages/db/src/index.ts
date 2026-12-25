@@ -51,7 +51,7 @@ export {
   turnOfMcpToken,
 } from "./mcp";
 export { type LogEvent, readJob, readStream, streamHead } from "./read";
-export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
+export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, repoSandboxPlan, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
 export { listRepoRecipes, loadPinnedRecipe, loadRepoRecipe, noRecipeReadHolds, recipeHashOf, recordRecipeRead, type RepoRecipe, unreadRecipeRepos } from "./recipes";
 export { deleteRepoSecret, listRepoSecrets, type RepoSecret, type RepoSecretChecksResult, type RepoSecretInfo, type RepoSecretRequest, resealRepoSecrets, saveRepoSecret, setRepoSecretChecks, unsealRepoSecrets } from "./repo-secrets";
 export { loadSetupFacts } from "./setup";

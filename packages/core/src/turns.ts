@@ -3,6 +3,7 @@ import { ControlId, controlKindOf } from "./controls";
 import { type AttemptNumber, type JobId, type RepoFullName, type SandboxId, TurnId } from "./ids";
 import { QuestionId } from "./questions";
 import type { RecipeHash } from "./recipe";
+import type { SandboxPlan } from "./sandbox-plan";
 import type { FactoryCause, Stage } from "./stages";
 import type { CredentialSource, JobHarness } from "./harness";
 
@@ -121,7 +122,8 @@ export function outcomeOf(finished: { stop: StopReason; stoppedBy: string | null
 export const TURN_DEADLINE_MS = 3 * 3_600_000;
 export const HARD_DEADLINE_GRACE_MS = 2 * 60_000;
 
-export type SandboxSlot = { state: "none"; name: string } | { state: "reserved"; name: string } | { state: "attached"; name: string; sandboxId: SandboxId; credential: CredentialSource | null };
+/** `plan` is the size sandbox.reserved pinned. Null on an attempt reserved before plans, whose sandbox is Render's default size. */
+export type SandboxSlot = { state: "none"; name: string } | { state: "reserved"; name: string; plan?: SandboxPlan | null } | { state: "attached"; name: string; sandboxId: SandboxId; credential: CredentialSource | null };
 
 /**
  * The recipe an attempt pinned when it reserved its sandbox, and its setup in that sandbox. `none`: no recipe was pinned

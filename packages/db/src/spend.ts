@@ -1,5 +1,5 @@
 import { AttemptNumber, clockWith, earliestClockFactFor, jobAwake, type JobId, type JobSpend, meteringOf, modelSpendOf, NO_SANDBOX_CLOCK, type Period, type RepoFullName, type SandboxClock, SettledWindow, type SpendSummary, summarizeSpend, type TurnTokens } from "@factory/core";
-import { CLOCK_KEYS, CLOCK_TYPES, clockEventOf, clockFactsOf } from "@factory/events";
+import { CLOCK_KEYS, CLOCK_TYPES, clockEventOf, clockFactsOf, sandboxReserved } from "@factory/events";
 import { and, eq, gt, gte, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db, Queryable, Tx } from "./pool";
@@ -108,7 +108,18 @@ async function readSpendSummary(db: Tx, { from, to }: Period, now: Date): Promis
     .innerJoin(jobs, eq(jobs.id, events.job))
     .where(and(sql`${events.type} in (${CLOCK_TYPE_LIST})`, gte(events.createdAt, earliestClockFactFor(from)), lt(events.createdAt, new Date(until))))
     .orderBy(events.seq);
-  const clocks = foldClocks(clockRows);
+  const reservedEarlier = await db
+    .select({ stream: events.stream, type: events.type, payload: clockPayload, createdAt: events.createdAt })
+    .from(events)
+    .where(
+      and(
+        eq(events.type, sandboxReserved.type),
+        lt(events.createdAt, earliestClockFactFor(from)),
+        sql`${events.stream} in (select worked.stream from events worked where worked.type in (${CLOCK_TYPE_LIST}) and worked.created_at >= ${earliestClockFactFor(from).toISOString()}::timestamptz and worked.created_at < ${new Date(until).toISOString()}::timestamptz)`,
+      ),
+    )
+    .orderBy(events.seq);
+  const clocks = foldClocks([...reservedEarlier, ...clockRows]);
   const subjects = new Map(clockRows.map((r) => [r.job, { harness: r.harness, model: r.model, repo: r.repo }]));
 
   const prunedTurnRows = await db

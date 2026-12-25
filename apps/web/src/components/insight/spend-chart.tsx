@@ -41,7 +41,7 @@ const anyMissing = (points: readonly SpendPoint[]): Missing => ({ tokens: points
 
 const LINES: Record<LineId, ChartLine> = {
   model: { id: "model", name: "Model spend", color: "var(--color-chart-1)", valueOf: (p) => p.modelUsd ?? 0, readout: modelReadout },
-  compute: { id: "compute", name: "Compute estimate", color: "var(--color-chart-2)", valueOf: (p, rate) => computeUsd(p.computeSeconds, rate), readout: (p, rate) => estimateUsd(computeUsd(p.computeSeconds, rate)) },
+  compute: { id: "compute", name: "Compute estimate", color: "var(--color-chart-2)", valueOf: (p, rate) => computeUsd(p.billableSeconds, rate), readout: (p, rate) => estimateUsd(computeUsd(p.billableSeconds, rate)) },
   turns: { id: "turns", name: "Turns", color: "var(--color-chart-1)", valueOf: (p) => p.turns, readout: (p) => String(p.turns) },
 };
 
@@ -146,17 +146,17 @@ export function SpendChart({ series, usdPerHour }: { series: SpendChartSeries; u
 
   const sumOf = (l: ChartLine) => points.reduce((sum, p) => sum + l.valueOf(p, usdPerHour), 0);
   const filled = lines.filter((l) => shown.has(l.id)).reduce<ChartLine | null>((best, l) => (best === null || sumOf(l) > sumOf(best) ? l : best), null);
-  const readoutAt = (p: SpendPoint) => (usd ? spendReadout({ modelUsd: p.modelUsd, missing: p.missing, compute: computeUsd(p.computeSeconds, usdPerHour) }, shown) : String(p.turns));
+  const readoutAt = (p: SpendPoint) => (usd ? spendReadout({ modelUsd: p.modelUsd, missing: p.missing, compute: computeUsd(p.billableSeconds, usdPerHour) }, shown) : String(p.turns));
   const modelSum = points.some((p) => p.modelUsd !== null) ? points.reduce((s, p) => s + (p.modelUsd ?? 0), 0) : null;
   const turnSum = points.reduce((s, p) => s + p.turns, 0);
-  const computeSum = points.reduce((s, p) => s + computeUsd(p.computeSeconds, usdPerHour), 0);
+  const computeSum = points.reduce((s, p) => s + computeUsd(p.billableSeconds, usdPerHour), 0);
   const focused = active === null ? null : points[active];
   const headline = focused ? readoutAt(focused) : usd ? spendReadout({ modelUsd: modelSum, missing: anyMissing(points), compute: computeSum }, shown) : String(turnSum);
   const notes = [clipped && `newest ${SPEND_SERIES_MAX} months shown`, firstPartial && `first ${text.one} partial`].filter(Boolean);
   const caption = focused ? `${text.label(focused.start)}, UTC` : `${n} ${n === 1 ? text.one : text.many}, UTC${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
   const gridValues = peak === 0 ? [0] : Array.from({ length: Math.round(max / step) + 1 }, (_, i) => Math.round(i * step * 100) / 100);
   const xLabels = tickIndexes(n);
-  const estimated = usd && shown.has("compute") && (focused ? computeUsd(focused.computeSeconds, usdPerHour) : computeSum) > 0;
+  const estimated = usd && shown.has("compute") && (focused ? computeUsd(focused.billableSeconds, usdPerHour) : computeSum) > 0;
   const unpricedMarks = usd && shown.has("model") ? points.flatMap((p, i) => (noPrice(p) ? [i] : [])) : [];
   const spring = reduce ? { duration: 0 } : { type: "spring" as const, stiffness: 260, damping: 30 };
   const title = `${VIEWS[view].label} by ${text.one}`;

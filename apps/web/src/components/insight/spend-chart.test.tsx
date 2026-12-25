@@ -15,8 +15,8 @@ test("the day table names an unpriced day unpriced, not $0, and labels compute a
     <SpendChart
       series={series({
         points: [
-          { start: day, modelUsd: null, missing: TOKENS, computeSeconds: 0, turns: 2 },
-          { start: day + 86_400_000, modelUsd: 0.42, missing: NONE, computeSeconds: 3600, turns: 1 },
+          { start: day, modelUsd: null, missing: TOKENS, billableSeconds: 0, turns: 2 },
+          { start: day + 86_400_000, modelUsd: 0.42, missing: NONE, billableSeconds: 3600, turns: 1 },
         ],
       })}
       usdPerHour={SANDBOX_USD_PER_HOUR}
@@ -34,7 +34,7 @@ test("the day table names an unpriced day unpriced, not $0, and labels compute a
 });
 
 test("a weekly series says so, and the header notes a partial first bucket and a clipped series", () => {
-  const html = renderToString(<SpendChart series={series({ bucket: "week", firstPartial: true, clipped: true, points: [{ start: day, modelUsd: 1, missing: NONE, computeSeconds: 0, turns: 1 }] })} usdPerHour={SANDBOX_USD_PER_HOUR} />);
+  const html = renderToString(<SpendChart series={series({ bucket: "week", firstPartial: true, clipped: true, points: [{ start: day, modelUsd: 1, missing: NONE, billableSeconds: 0, turns: 1 }] })} usdPerHour={SANDBOX_USD_PER_HOUR} />);
   expect(html).toContain("Spend by week");
   expect(html).toContain("Week of Dec 1, 2026");
   expect(html).toContain("newest 92 months shown, first week partial");
@@ -59,11 +59,11 @@ test("a bucket with unpriced turns says so in the headline, never a bare $0 or a
 
 test("a point carries what it leaves out: tokens with no price, or no metering", () => {
   const tokens = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0 };
-  const line = (model: typeof NO_MODEL_SPEND) => ({ model, computeSeconds: 60, turns: 2 });
+  const line = (model: typeof NO_MODEL_SPEND) => ({ model, billableSeconds: 60, turns: 2 });
   expect(spendPointOf(day, line({ usd: 0.3, tokens, unpricedTokens: null, unmeteredTurns: 0 })).missing).toEqual(NONE);
   expect(spendPointOf(day, line({ usd: 0.3, tokens, unpricedTokens: tokens, unmeteredTurns: 0 })).missing).toEqual(TOKENS);
   expect(spendPointOf(day, line({ usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 1 })).missing).toEqual(UNMETERED);
-  expect(spendPointOf(day, line(NO_MODEL_SPEND))).toEqual({ start: day, modelUsd: null, missing: NONE, computeSeconds: 60, turns: 2 });
+  expect(spendPointOf(day, line(NO_MODEL_SPEND))).toEqual({ start: day, modelUsd: null, missing: NONE, billableSeconds: 60, turns: 2 });
 });
 
 test("money ticks step in whole cents, and an empty period draws only the $0.00 baseline", () => {
@@ -71,7 +71,7 @@ test("money ticks step in whole cents, and an empty period draws only the $0.00 
   expect(niceStep(0.002, true)).toBe(0.01);
   expect(niceStep(2.2, true)).toBe(2.5);
   expect(niceStep(2.2)).toBe(2.5);
-  const nothing = { modelUsd: 0, missing: NONE, computeSeconds: 0, turns: 0 };
+  const nothing = { modelUsd: 0, missing: NONE, billableSeconds: 0, turns: 0 };
   const html = renderToString(<SpendChart series={series({ points: [{ start: day, ...nothing }, { start: day + 86_400_000, ...nothing }] })} usdPerHour={SANDBOX_USD_PER_HOUR} />);
   expect(html).toContain("$0.00");
   expect(html).not.toContain("$0.50");

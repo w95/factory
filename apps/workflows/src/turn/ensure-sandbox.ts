@@ -33,7 +33,8 @@ export async function attachSandbox(deps: TurnDeps, p: TurnProgress, name: strin
     if (!current) return { kind: "no_snapshot" };
     snapshotId = current.snapshotId;
   } else {
-    const made = await createFromReadySnapshot(deps, { name, networkPolicy: policy, env: deps.sandboxEnv, idleTimeoutSeconds: IDLE_TIMEOUT_SECONDS, timeoutSeconds: JOB_SANDBOX_TIMEOUT_SECONDS }, warmOf(p));
+    const plan = p.sandbox.state === "reserved" ? p.sandbox.plan : null;
+    const made = await createFromReadySnapshot(deps, { name, networkPolicy: policy, ...(plan && { plan }), env: deps.sandboxEnv, idleTimeoutSeconds: IDLE_TIMEOUT_SECONDS, timeoutSeconds: JOB_SANDBOX_TIMEOUT_SECONDS }, warmOf(p));
     if (made.kind === "no_snapshot") return made;
     ({ sandbox, snapshotId } = made);
     deps.log("sandbox created", { name, sandboxId: sandbox.id, from: made.from, snapshotId });

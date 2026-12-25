@@ -1,12 +1,12 @@
 "use client";
 
-import { addSpendLine, computeUsd, formatRate, knownSpendUsd, NO_SPEND_LINE, type SpendLine, totalTokens } from "@factory/core";
+import { addSpendLine, computeUsd, knownSpendUsd, NO_SPEND_LINE, type SpendLine, totalTokens } from "@factory/core";
 import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useState } from "react";
 import { ReceiptIcon } from "lucide-react";
 import { EmptyPane } from "@/components/empty-pane";
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
-import { computePrice, formatTokens, formatUsd, missingLabel, missingOf, spendText, unpricedText } from "@/live/format";
+import { computePrice, computeRateTitle, formatTokens, formatUsd, missingLabel, missingOf, spendText, unpricedText } from "@/live/format";
 import { cn } from "@/lib/utils";
 import { Roll } from "./roll";
 
@@ -74,7 +74,7 @@ export function SpendSplitCard({ total, groupings, usdPerHour }: { total: SpendL
     });
 
   const missing = unpricedText(total.model);
-  const estimated = computeUsd(total.computeSeconds, usdPerHour) > 0;
+  const estimated = computeUsd(total.billableSeconds, usdPerHour) > 0;
 
   return (
     <section aria-label="Totals" className="@container flex w-full flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground shadow-xs/5 sm:p-5">
@@ -110,8 +110,8 @@ export function SpendSplitCard({ total, groupings, usdPerHour }: { total: SpendL
         <TotalStat label="Model spend" title="What the harnesses priced. Codex and Cursor report no price, so their turns are unpriced and count in Tokens.">
           {total.model.usd === null ? (missingLabel(missingOf(total.model)) ?? formatUsd(0)) : formatUsd(total.model.usd)}
         </TotalStat>
-        <TotalStat label="Compute estimate" title={`Up to ${formatRate(usdPerHour)} while a sandbox is awake, the compute rate on the Settings page. No suspend is recorded, so each piece of work counts until 15 minutes after it ends.`}>
-          {computePrice(total.computeSeconds, usdPerHour)}
+        <TotalStat label="Compute estimate" title={computeRateTitle(usdPerHour)}>
+          {computePrice(total.billableSeconds, usdPerHour)}
         </TotalStat>
         <TotalStat label="Turns" title="Turns that ran and ended in the period. Not metered turns reported neither a price nor tokens." hint={total.model.unmeteredTurns > 0 ? `${total.model.unmeteredTurns} not metered` : undefined}>
           {total.turns}

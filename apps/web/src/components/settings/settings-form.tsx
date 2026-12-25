@@ -1,6 +1,6 @@
 "use client";
 
-import { type ConnectionMethod, HARNESS_IDS, HARNESSES, type HarnessId, MAX_RUNNING_LIMIT, type ProviderId, turnCredentialSource, type WorkspaceSettings } from "@factory/core";
+import { type ConnectionMethod, HARNESS_IDS, HARNESSES, type HarnessId, MAX_RUNNING_LIMIT, type ProviderId, SANDBOX_PLANS, type SandboxPlan, sandboxPlanLabel, turnCredentialSource, type WorkspaceSettings } from "@factory/core";
 import { useRouter } from "next/navigation";
 import { startTransition, useActionState, useRef, useState } from "react";
 import { HarnessLogo } from "@/components/brand/harness-logo";
@@ -20,8 +20,8 @@ const STATUS: Partial<Record<SettingsState["kind"], string>> = { saved: "Saved."
 const STALE = "Not saved: settings changed in another tab. Reload to see them; your edits stay.";
 const STATUS_ID = "settings-status";
 
-type Values = { defaultHarness: HarnessId; defaultModel: string; maxRunning: string; computeUsdPerHour: string };
-const FIELDS: readonly (keyof Values)[] = ["defaultHarness", "defaultModel", "maxRunning", "computeUsdPerHour"];
+type Values = { defaultHarness: HarnessId; defaultModel: string; maxRunning: string; computeUsdPerHour: string; sandboxPlan: SandboxPlan };
+const FIELDS: readonly (keyof Values)[] = ["defaultHarness", "defaultModel", "maxRunning", "computeUsdPerHour", "sandboxPlan"];
 /** Only the fields the owner edited, so a reload under them shows what another tab saved in the rest. `revision` counts edits, so a result can tell whether the form changed after it was submitted. */
 type Draft = { edits: Partial<Values>; revision: number };
 /** `basedOn` is the settings revision the save was sent from: a stale refusal clears once the page has reloaded past it. */
@@ -32,6 +32,7 @@ const savedValues = (settings: WorkspaceSettings): Values => ({
   defaultModel: settings.defaultModel ?? "",
   maxRunning: String(settings.maxRunning),
   computeUsdPerHour: String(settings.computeUsdPerHour),
+  sandboxPlan: settings.sandboxPlan,
 });
 
 export function SettingsForm({ settings, revision: loadedRevision, connected }: { settings: WorkspaceSettings; revision: number; connected: Partial<Record<ProviderId, ConnectionMethod>> }) {
@@ -148,7 +149,7 @@ export function SettingsForm({ settings, revision: loadedRevision, connected }: 
           <SettingsRow
             label="Compute rate (USD an hour)"
             htmlFor="computeUsdPerHour"
-            help="What one sandbox costs per hour awake. Every compute estimate uses it, past jobs included. The default is the list price for a 1 CPU / 2 GB sandbox."
+            help="What a 1 CPU / 2 GB sandbox costs per hour awake. Every compute estimate uses it, past jobs included. A larger sandbox counts as many times more as its list price: 2 CPU / 4 GB costs twice this."
           >
             {/* Text, not a number input: a number input shows the browser's decimal comma, while every price here reads with a point. */}
             <div className="flex items-center gap-1.5">
@@ -169,6 +170,15 @@ export function SettingsForm({ settings, revision: loadedRevision, connected }: 
                 className="w-28 font-mono tabular-nums"
               />
             </div>
+          </SettingsRow>
+          <SettingsRow label="Sandbox size" htmlFor="sandboxPlan" help="The CPU and memory a job's sandbox starts with. A repository can set its own size on Repositories.">
+            <NativeSelect id="sandboxPlan" name="sandboxPlan" className="w-full" value={shown.sandboxPlan} {...invalid("sandboxPlan", settingsHelpId("sandboxPlan"))} onChange={(event) => edit({ sandboxPlan: event.target.value as SandboxPlan })}>
+              {SANDBOX_PLANS.map((plan) => (
+                <NativeSelectOption key={plan} value={plan}>
+                  {sandboxPlanLabel(plan)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
           </SettingsRow>
         </SettingsRows>
       </SettingsSection>

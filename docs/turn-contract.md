@@ -643,7 +643,7 @@ The setup rows apply only to an attempt whose `sandbox.reserved` pinned a recipe
 export type SetupResult = { ok: true } | { ok: false; exitCode: number; step: string; excerpt: string };
 
 export type TurnFact =
-  | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null }
+  | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null; plan?: SandboxPlan | null }
   | { kind: "sandbox_attached"; name: string; sandboxId: SandboxId; snapshotId: SnapshotId }
   | { kind: "workspace_prepared"; path: string; baseSha: string; mode: "scratch" | "clone" }
   | { kind: "workspace_set_up"; result: SetupResult }
@@ -663,7 +663,7 @@ export async function loadTurnProgress(db: Queryable, turn: TurnId): Promise<Tur
 
 | Step | Fact before the side effect | Side effect | Fact after | Why a retry or a zombie is safe |
 |---|---|---|---|---|
-| `reserve_sandbox` | `sandbox.reserved { name, recipe_hash }`, key `sandbox-reserved:<job>#<a>`. `recipe_hash` pins the repo's current recipe (`repo_recipes.recipe_hash`), null when it has none | none | | fenced, keyed. A retry's pin loses to the first, so the policy and the setup of an attempt use one recipe |
+| `reserve_sandbox` | `sandbox.reserved { name, recipe_hash, plan }`, key `sandbox-reserved:<job>#<a>`. `recipe_hash` pins the repo's current recipe (`repo_recipes.recipe_hash`), null when it has none. `plan` pins the sandbox size (`repoSandboxPlan`) | none | | fenced, keyed. A retry's pin loses to the first, so the policy, the setup and the sandbox size of an attempt come from one reservation |
 | `attach_sandbox` | (reserved) | `listFirstPage({ name, status: [creating, running, suspending, suspended, resuming] })`. Adopt the first, or `create({ name, source: { kind: "snapshot", snapshotId }, networkPolicy: jobEgress(llmBaseUrl), env })`. Then `waitUntilRunning` | `sandbox.attached { sandbox_id, snapshot_id }`, key `sandbox-attached:<job>#<a>` | A crash after create is found by name. If a zombie and a retry both create, the fence picks one winner, and the loser reloads, sees the winner's id, and **terminates its own** |
 | `prepare_workspace` | (attached) | the workspace (scratch or clone, below); the host installs its bundle before its first driver command | `workspace.prepared { path, base_sha, mode }`, key `workspace-prepared:<job>#<a>` | An existing `.git` with a resolvable `HEAD` is reused. The driver hasn't started yet, so `HEAD` is still the base |
 | `setup_workspace` | (prepared, recipe pinned) | when a required secret is not saved, nothing. Otherwise upload `buildScript(pinned recipe, checkout, { checks: false, user, secrets })` to the root-only `<factory root>/setup/<key>.sh` and the repo's secrets to `<key>.env` beside it, then launch it detached (`setsid`) under `flock` and `timeout` (`timings.setupMs`, 20 min); wait for `<key>.code`. System packages and runtimes run as root, each setup command through `runuser` as the agent user | `workspace.set_up { ok }`, or `{ ok: false, exit_code, step, excerpt }` with `step` from `BUILD_EXIT` and `excerpt` the scrubbed end of the log, secret values redacted. `exit_code` is null when setup never ran (a required secret not saved) or exited 0 but left a secret where the agent could read it; key `workspace-set-up:<job>#<a>` | A launch finds the code file, removes `<key>.env`, and starts nothing, or waits on the lock held by the first launch, so setup runs once per sandbox. A crash between the exec and the fact reads the same code. The time limit counts from the first launch |

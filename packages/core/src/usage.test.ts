@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { awakeSeconds, awakeWindows, type ClockFact, type ClockKey, clockWith, computeSeconds, meteringOf, modelSpendOf, NO_SANDBOX_CLOCK, reportedTokens, type SandboxClock, settledAwake, type TurnTokens } from "./usage";
+import { awakeSeconds, awakeWindows, billableSeconds, type ClockFact, type ClockKey, clockWith, computeUse, meteringOf, modelSpendOf, NO_SANDBOX_CLOCK, reportedTokens, type SandboxClock, SettledWindow, settledAwake, type TurnTokens } from "./usage";
 
 const tokens: TurnTokens = { input: 1200, output: 300, cacheRead: 50, cacheWrite: 0 };
 const MIN = 60_000;
@@ -43,7 +43,9 @@ describe("modelSpendOf", () => {
   });
 });
 
-describe("computeSeconds", () => {
+const computeSeconds = (clock: SandboxClock, now: number) => awakeSeconds(awakeWindows(clock), now);
+
+describe("awake seconds of a clock", () => {
   const t0 = Date.parse("2026-12-08T10:00:00Z");
 
   test("a finished turn keeps its sandbox awake for the idle tail after it", () => {
@@ -84,6 +86,47 @@ describe("computeSeconds", () => {
 
   test("an empty clock is zero", () => {
     expect(computeSeconds(NO_SANDBOX_CLOCK, t0)).toBe(0);
+  });
+});
+
+describe("the plan a sandbox was reserved on", () => {
+  const t0 = Date.parse("2026-12-08T10:00:00Z");
+  const sized = (plan: "2c-4g" | "4c-8g"): ClockFact => ({ kind: "sized", plan });
+
+  test("work begun after the reservation carries its plan, and an hour awake bills as many hours as the plan costs more", () => {
+    const windows = awakeWindows(clockOf([sized("2c-4g"), ...turn("turn:a", t0, t0 + 45 * MIN)]));
+    expect(windows).toEqual([{ from: t0, to: t0 + 60 * MIN, plan: "2c-4g" }]);
+    expect(computeUse(windows, t0 + 120 * MIN)).toEqual({ seconds: 3600, billableSeconds: 7200 });
+  });
+
+  test("an attempt reserved before plans existed bills at the rate itself", () => {
+    const windows = awakeWindows(clockOf(turn("turn:a", t0, t0 + 45 * MIN)));
+    expect(windows).toEqual([{ from: t0, to: t0 + 60 * MIN }]);
+    expect(computeUse(windows, t0 + 120 * MIN)).toEqual({ seconds: 3600, billableSeconds: 3600 });
+  });
+
+  test("the checks sandbox bills on the attempt's plan, with no idle tail", () => {
+    const windows = awakeWindows(clockOf([sized("4c-8g"), { kind: "began", key: "checks:abc", at: t0, sandbox: "checks" }, { kind: "ended", key: "checks:abc", at: t0 + 30 * MIN }]));
+    expect(billableSeconds(windows, t0 + 60 * MIN)).toBe(4 * 30 * 60);
+  });
+
+  test("only the part of a window inside the period bills", () => {
+    const windows = awakeWindows(clockOf([sized("2c-4g"), ...turn("turn:a", t0, t0 + 45 * MIN)]));
+    expect(billableSeconds(windows, t0 + 120 * MIN, t0 + 30 * MIN)).toBe(2 * 30 * 60);
+  });
+
+  test("work on a second plan is its own window, so each stretch keeps its own price", () => {
+    const windows = awakeWindows(clockOf([sized("2c-4g"), ...turn("turn:a", t0, t0 + 10 * MIN), sized("4c-8g"), ...turn("turn:b", t0 + 12 * MIN, t0 + 20 * MIN)]));
+    expect(windows).toEqual([
+      { from: t0, to: t0 + 25 * MIN, plan: "2c-4g" },
+      { from: t0 + 12 * MIN, to: t0 + 35 * MIN, plan: "4c-8g" },
+    ]);
+  });
+
+  test("a settled window keeps its plan when it is stored and read back", () => {
+    const windows = awakeWindows(clockOf([sized("2c-4g"), ...turn("turn:a", t0, t0 + 45 * MIN)]));
+    expect(SettledWindow.array().parse(JSON.parse(JSON.stringify(settledAwake(windows))))).toEqual([{ from: t0, to: t0 + 60 * MIN, plan: "2c-4g" }]);
+    expect(SettledWindow.parse({ from: 1, to: 2 })).toEqual({ from: 1, to: 2 });
   });
 });
 

@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/sandbox/client.ts@21ce196
-import { type GroupLimit, SandboxGroupId, SandboxId, SnapshotId } from "@factory/core";
+import { type GroupLimit, SandboxGroupId, SandboxId, type SandboxPlan, SnapshotId } from "@factory/core";
 import type { SandboxCreateInput, SandboxNetworkPolicy } from "@renderinc/sdk";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
@@ -15,6 +15,8 @@ export interface CreateSandbox {
   groupId: SandboxGroupId;
   source: SandboxSource;
   networkPolicy: NetworkPolicy;
+  /** Left out, Render picks its default size. The factory's snapshots are filesystem snapshots, which start on any plan. */
+  plan?: SandboxPlan;
   env?: Record<string, string>;
   idleTimeoutSeconds?: number;
   timeoutSeconds?: number;
@@ -145,6 +147,7 @@ export class SandboxClient {
       name: spec.name,
       sandboxGroupId: spec.groupId,
       networkPolicy: toApiPolicy(spec.networkPolicy),
+      ...(spec.plan === undefined ? {} : { plan: spec.plan }),
       ...(spec.env && Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
       ...(spec.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: spec.idleTimeoutSeconds }),
       ...(spec.timeoutSeconds === undefined ? {} : { timeoutSeconds: spec.timeoutSeconds }),

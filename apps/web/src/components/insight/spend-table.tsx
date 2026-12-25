@@ -27,7 +27,7 @@ export interface TableSort {
 const SORT_VALUE: Record<Exclude<SortKey, "name">, (line: SpendLine, usdPerHour: number) => number> = {
   spend: knownSpendUsd,
   model: (line) => line.model.usd ?? -1,
-  compute: (line) => line.computeSeconds,
+  compute: (line) => line.billableSeconds,
   tokens: (line) => (line.model.tokens ? totalTokens(line.model.tokens) : -1),
   turns: (line) => line.turns,
   unmetered: (line) => line.model.unmeteredTurns,
@@ -264,7 +264,7 @@ export function SpendTable({ title, noun, rows, pointLabels, usdPerHour, mono = 
                   <ModelPrice model={r.line.model} />
                 </div>
                 <div className={cn(wideOnly, "justify-end tabular-nums")} role="cell">
-                  <ComputePrice seconds={r.line.computeSeconds} />
+                  <ComputePrice billableSeconds={r.line.billableSeconds} />
                 </div>
                 <div className={cn(wideOnly, "justify-end tabular-nums")} role="cell">
                   <Tokens tokens={r.line.model.tokens} />

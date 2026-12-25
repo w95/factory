@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { HARNESS_IDS, harnessLabel, type JobHarness, modelLabel, offersModel } from "./harness";
 import { type Autonomy, autonomySchema } from "./merge-decision";
+import { SandboxPlan, sandboxPlanLabel } from "./sandbox-plan";
 import { MaxRunning, MODEL_ID_MAX } from "./settings";
 
-/** What the owner sets per repo on /repos. A null harness inherits the workspace default; a null cap leaves only the global one. */
+/** What the owner sets per repo on /repos. A null harness or sandbox size inherits the workspace default; a null cap leaves only the global one. */
 export const RepoPolicy = z
   .strictObject({
     autonomy: autonomySchema,
@@ -11,6 +12,7 @@ export const RepoPolicy = z
     defaultHarness: z.enum(HARNESS_IDS, "Pick a harness.").nullable(),
     defaultModel: z.string().min(1).max(MODEL_ID_MAX).nullable(),
     requireBugbot: z.boolean(),
+    sandboxPlan: SandboxPlan.nullable(),
   })
   .refine((p) => (p.defaultHarness === null ? p.defaultModel === null : offersModel(p.defaultHarness, p.defaultModel)), {
     message: "That harness does not offer this model. Pick one from the list.",
@@ -18,11 +20,11 @@ export const RepoPolicy = z
   });
 export type RepoPolicy = z.infer<typeof RepoPolicy>;
 
-export const DEFAULT_REPO_POLICY: RepoPolicy = { autonomy: "auto", maxRunning: null, defaultHarness: null, defaultModel: null, requireBugbot: false };
+export const DEFAULT_REPO_POLICY: RepoPolicy = { autonomy: "auto", maxRunning: null, defaultHarness: null, defaultModel: null, requireBugbot: false, sandboxPlan: null };
 
 export const repoHarness = (p: RepoPolicy): JobHarness | null => (p.defaultHarness === null ? null : { harness: p.defaultHarness, model: p.defaultModel });
 
-const FIELD = { autonomy: "autonomy", max_running: "maxRunning", default_harness: "defaultHarness", default_model: "defaultModel", require_bugbot: "requireBugbot" } as const satisfies Record<string, keyof RepoPolicy>;
+const FIELD = { autonomy: "autonomy", max_running: "maxRunning", default_harness: "defaultHarness", default_model: "defaultModel", require_bugbot: "requireBugbot", sandbox_plan: "sandboxPlan" } as const satisfies Record<string, keyof RepoPolicy>;
 export type RepoPolicyName = keyof typeof FIELD;
 export const REPO_POLICY_NAMES = Object.keys(FIELD) as RepoPolicyName[];
 
@@ -37,13 +39,14 @@ export function repoPolicyChanges(from: RepoPolicy, to: RepoPolicy): RepoPolicyC
 
 export const AUTONOMY_LABEL: Record<Autonomy, string> = { off: "Off", trial: "Trial", auto: "Auto" };
 
-const LABEL: Record<RepoPolicyName, string> = { autonomy: "Autonomy", max_running: "Max running jobs", default_harness: "Default harness", default_model: "Default model", require_bugbot: "Require Bugbot review" };
+const LABEL: Record<RepoPolicyName, string> = { autonomy: "Autonomy", max_running: "Max running jobs", default_harness: "Default harness", default_model: "Default model", require_bugbot: "Require Bugbot review", sandbox_plan: "Sandbox size" };
 
 const shown = (name: RepoPolicyName, value: string | number | boolean | null): string => {
   if (typeof value === "boolean") return value ? "On" : "Off";
   if (name === "autonomy") return AUTONOMY_LABEL[value as Autonomy] ?? String(value);
   if (name === "max_running") return value === null ? "No repo cap" : String(value);
   if (name === "default_harness") return value === null ? "Workspace default" : harnessLabel(String(value));
+  if (name === "sandbox_plan") return value === null ? "Workspace default" : sandboxPlanLabel(SandboxPlan.parse(value));
   return value === null ? "Harness default" : modelLabel(String(value));
 };
 
