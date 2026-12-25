@@ -1474,3 +1474,54 @@ describe("the sandbox question", () => {
     expect(steps.decideSandboxAnswer(answered({ option: SANDBOX_OPTION.keepStopped, text: "" }, { attempt: { turns: [turn({ state: "running" })] } }), fresh, now)).toBeNull();
   });
 });
+
+describe("the -wip branches", () => {
+  const wip = { through: 40, at: stageAt, branches: ["factory/d-j1-wip", "factory/d-j1-wip-feature"] };
+  const unremoved = { unremoved: wip };
+  const now = after(60_000);
+  const giveUpAt = after(steps.CHECKPOINT_REMOVAL.giveUpMs);
+
+  test("a merged job removes them once its sandbox is released, and a job with none removes nothing", () => {
+    const merged = progress({ job: { stage: "merged", stageCause: "merged" }, attempt: { turns: [turn()] }, checkpoints: unremoved });
+    expect(nextJobStep(merged, fresh, now), "the release goes first").toEqual({ kind: "release", sandboxId });
+    const released = { ...merged, attempt: { ...merged.attempt, released: true } };
+    expect(nextJobStep(released, fresh, now)).toEqual({ kind: "remove_checkpoints", cause: "merged", through: 40, branches: wip.branches, giveUpAt });
+    expect(nextJobStep({ ...released, checkpoints: { unremoved: null } }, fresh, now), "removed already, or never pushed").toEqual({ kind: "wait", until: null, on: "settled" });
+  });
+
+  test("a stopped job removes them while it keeps its sandbox, and never ahead of the stop's own facts", () => {
+    const stopped = progress({ job: { stage: "failed", stageCause: "stop" }, attempt: { turns: [turn({ state: "cancelled" })] }, intents: { stop: stopControl }, checkpoints: unremoved });
+    expect(nextJobStep(stopped, fresh, now)).toEqual({ kind: "remove_checkpoints", cause: "stopped", through: 40, branches: wip.branches, giveUpAt });
+    const queued: ControlState = { id: controlIdOf("steer", stageAt, "q1"), kind: "steer", text: "go", reason: "owner", requestedAt: stageAt, delivered: null, settled: null };
+    expect(nextJobStep({ ...stopped, intents: { ...stopped.intents, controls: [queued] } }, fresh, now)).toEqual({ kind: "record", fact: { kind: "control_settled", control: queued.id, result: "superseded_by_stop" } });
+    const stopping = progress({ job: { stage: "implementing" }, attempt: { turns: [turn({ state: "done" })] }, intents: { stop: stopControl }, checkpoints: unremoved });
+    expect(nextJobStep(stopping, fresh, now), "the job settles before anything is removed").toEqual({ kind: "record", fact: { kind: "job_settled", cause: "stop" } });
+  });
+
+  test("a failed job keeps them, whatever failed it: a turn, a Keep stopped answer, or a PR closed on GitHub", () => {
+    for (const stageCause of ["turn_failed", "sandbox", "closed", "report"] as const) {
+      const failed = progress({ job: { stage: "failed", stageCause }, attempt: { turns: [turn({ state: "failed" })], released: true }, checkpoints: unremoved });
+      expect(nextJobStep(failed, fresh, now), stageCause).toEqual({ kind: "wait", until: null, on: "settled" });
+    }
+  });
+
+  test("a live job keeps them, and a terminal job with a live turn waits for the turn, which may still push one", () => {
+    expect(steps.decideCheckpoints(progress({ job: { stage: "pr" }, checkpoints: unremoved }), fresh, now)).toBeNull();
+    const running = progress({ job: { stage: "merged", stageCause: "merged" }, attempt: { turns: [turn({ state: "running" })], released: true }, checkpoints: unremoved });
+    expect(steps.decideCheckpoints(running, fresh, now)).toBeNull();
+  });
+
+  test("a push after a removal is removed again, under the newer push's key and its own give-up time", () => {
+    const later = { through: 77, at: after(600_000), branches: ["factory/d-j1-wip"] };
+    const merged = progress({ job: { stage: "merged", stageCause: "merged" }, attempt: { released: true }, checkpoints: { unremoved: later } });
+    expect(nextJobStep(merged, fresh, after(600_000))).toEqual({ kind: "remove_checkpoints", cause: "merged", through: 77, branches: later.branches, giveUpAt: after(600_000 + steps.CHECKPOINT_REMOVAL.giveUpMs) });
+  });
+
+  test("a removal that failed this run waits for a later run, and the job still sleeps on its earlier waits", () => {
+    const stopped = progress({ job: { stage: "failed", stageCause: "stop" }, attempt: { turns: [turn({ state: "cancelled" })] }, intents: { stop: stopControl }, checkpoints: unremoved });
+    const failed = { ...fresh, checkpointRemoval: { failed: "GitHub answered 502" } };
+    expect(nextJobStep(stopped, failed, now)).toEqual({ kind: "wait", until: after(60_000 + steps.CHECKPOINT_REMOVAL.retryMs), on: "effect" });
+    const released = { ...stopped, attempt: { ...stopped.attempt, released: true } };
+    expect(nextJobStep(released, failed, now)).toEqual({ kind: "wait", until: after(60_000 + steps.CHECKPOINT_REMOVAL.retryMs), on: "effect" });
+  });
+});

@@ -97,6 +97,7 @@ export function originOf(step: JobStep): Origin {
     case "cancel_effect":
     case "give_up_effect":
     case "release":
+    case "remove_checkpoints":
     // Checks only read the PR head, so a person driving the job still gets them.
     case "start_checks":
     case "wait":

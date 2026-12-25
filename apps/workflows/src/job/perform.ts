@@ -4,6 +4,7 @@ import { dispatchFirstPr, failEffect, finishEffect, recordGaveUp, dispatchTurn, 
 import { ZodError } from "zod";
 import type { ControlMessage } from "@factory/driver/host";
 import { classify } from "../failure";
+import { removeCheckpoints } from "./checkpoints";
 import type { JobDeps } from "./deps";
 import { performEffect } from "./effects";
 import { collectEvidence, observePr, rereadPull } from "./observe";
@@ -150,6 +151,16 @@ export async function performJobStep(deps: JobDeps, p: JobProgress, step: Active
       const result = await setRepoSandboxPlan(deps.db, p.job.repo, step.plan, { requestId: step.requestId, by: ActorId.parse(step.by) });
       deps.log("reactor saved the repo's sandbox size for an upgrade", { job: p.job.id, repo: p.job.repo, plan: step.plan, request: step.requestId, result });
       return { ...reads, repoPlans: new Set([...reads.repoPlans, step.requestId]) };
+    }
+    case "remove_checkpoints": {
+      const { cause, through, branches, giveUpAt } = step;
+      const outcome = await removeCheckpoints(deps.db, deps.checkpoints, { job: p.job.id, repo: p.job.repo, key: p.job.key, cause, through, branches, giveUpAt }, deps.clock());
+      if (outcome.kind === "failed") {
+        deps.log("reactor could not remove the checkpoint branches", { job: p.job.id, cause, through, error: outcome.error });
+        return { ...reads, checkpointRemoval: { failed: outcome.error } };
+      }
+      deps.log("reactor removed the checkpoint branches", { job: p.job.id, cause, through, recorded: outcome.recorded, deleted: outcome.removal.deleted, kept: outcome.removal.kept });
+      return reads;
     }
     case "observe_pr":
       return observe(deps, p, step, reads);

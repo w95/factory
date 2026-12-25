@@ -255,6 +255,28 @@ export const prOpened = defineEvent(
 
 export const prPushing = defineEvent("attempt", "pr.pushing", 1, z.strictObject({ turn_id: TurnId, head_sha: sha, base_sha: sha.optional() }));
 
+export const CHECKPOINT_WORKTREES_MAX = 50;
+const checkpointBranchName = z.string().regex(/^factory\/[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/, "expected factory/<key>-wip");
+
+/**
+ * A running turn's workspace was saved to GitHub as one commit on base, on the job's -wip branch, with each linked worktree
+ * on its own -wip-<slug> branch. `sha` and `tree_sha` are null when only worktrees changed. Written only by recordCheckpoint,
+ * keyed `checkpoint:<turn>:<tree sha>` with the worktrees' tree shas folded in.
+ */
+export const checkpointPushed = defineEvent(
+  "attempt",
+  "checkpoint.pushed",
+  1,
+  z.strictObject({
+    turn_id: TurnId,
+    branch: checkpointBranchName,
+    sha: sha.nullable(),
+    tree_sha: sha.nullable(),
+    files: count,
+    worktrees: z.array(z.strictObject({ branch: checkpointBranchName, sha, files: count })).max(CHECKPOINT_WORKTREES_MAX),
+  }),
+);
+
 export const prFailed = defineEvent("attempt", "pr.failed", 1, z.strictObject({ turn_id: TurnId, reason: StoredPrFailure, detail: z.string().max(TITLE_MAX) }));
 
 /** `sandbox_plan`: the size picked for "Upgrade and start over" on the sandbox question. Rows written before it existed have none. */
@@ -271,6 +293,25 @@ export const answerRecorded = defineEvent(
 export const prRetryRequested = defineEvent("job", "pr_retry.requested", 1, z.strictObject({ turn_id: TurnId, by: name, request_id: id }));
 
 export const sandboxReleased = defineEvent("job", "sandbox.released", 1, z.strictObject({ attempt: AttemptNumber, sandbox_id: SandboxId }));
+
+export const CHECKPOINTS_REMOVED_MAX = 100;
+const removedBranch = z.string().min(1).max(250);
+
+/**
+ * The job's -wip branches were removed from GitHub because it merged, was stopped, or is being pruned. `kept`: a branch
+ * left in place, with why (not the factory's checkpoint, or GitHub kept failing). It covers every checkpoint.pushed before
+ * it. Key `checkpoints-removed:<job>:<seq of the newest checkpoint.pushed>`. Written only by recordCheckpointsRemoved.
+ */
+export const checkpointsRemoved = defineEvent(
+  "job",
+  "checkpoints.removed",
+  1,
+  z.strictObject({
+    cause: z.enum(["merged", "stopped", "pruned"]),
+    deleted: z.array(removedBranch).max(CHECKPOINTS_REMOVED_MAX),
+    kept: z.array(z.strictObject({ branch: removedBranch, reason: z.string().max(TITLE_MAX) })).max(CHECKPOINTS_REMOVED_MAX),
+  }),
+);
 
 /**
  * The reactor decided the attempt's sandbox must go now, before its kept window: a stop the driver never got, or a lost

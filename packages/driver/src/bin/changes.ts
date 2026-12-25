@@ -15,7 +15,7 @@ export interface ChangeSet {
   markers: string[];
 }
 
-type Git = (args: string[], opts?: { env?: Record<string, string>; input?: Buffer; maxBuffer?: number }) => Buffer;
+export type Git = (args: string[], opts?: { env?: Record<string, string>; input?: Buffer; maxBuffer?: number }) => Buffer;
 
 const HARDENED = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*"];
 const GIT_TIMEOUT_MS = 120_000;
@@ -31,7 +31,7 @@ class GitFailed extends Error {
   }
 }
 
-function gitAsAgent(cwd: string, user: AgentUser | null): Git {
+export function gitAsAgent(cwd: string, user: AgentUser | null): Git {
   return (args, { env = {}, input, maxBuffer = 16 * 1024 * 1024 } = {}) => {
     const result = spawnSync("git", [...HARDENED, ...args], {
       cwd,
@@ -59,7 +59,7 @@ function gitAsAgent(cwd: string, user: AgentUser | null): Git {
   };
 }
 
-function rootOwnedRepo(workspace: string, user: AgentUser | null) {
+function rootOwnedRepo(workTree: string, objects: string, user: AgentUser | null) {
   const dir = mkdtempSync(`${tmpdir()}/factory-changes-`);
   mkdirSync(`${dir}/refs`);
   mkdirSync(`${dir}/index.d`, { mode: 0o700 });
@@ -67,7 +67,7 @@ function rootOwnedRepo(workspace: string, user: AgentUser | null) {
   writeFileSync(`${dir}/config`, "[core]\n\trepositoryformatversion = 0\n\tbare = false\n", { mode: 0o644 });
   chmodSync(dir, 0o755);
   if (user) chownSync(`${dir}/index.d`, user.uid, user.gid);
-  const env = { GIT_DIR: dir, GIT_WORK_TREE: workspace, GIT_OBJECT_DIRECTORY: `${workspace}/.git/objects`, GIT_INDEX_FILE: `${dir}/index.d/index` };
+  const env = { GIT_DIR: dir, GIT_WORK_TREE: workTree, GIT_OBJECT_DIRECTORY: objects, GIT_INDEX_FILE: `${dir}/index.d/index` };
   return { env, dispose: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -99,11 +99,26 @@ function readBlobs(git: Git, shas: string[], maxBuffer: number): Buffer[] {
 }
 
 export function collectChanges(workspace: string, user: AgentUser | null, baseSha: string, limits: ChangeLimits): ChangeSet {
-  const repo = rootOwnedRepo(workspace, user);
-  const run = gitAsAgent(workspace, user);
+  return collectWorkTree({ workTree: workspace, objects: `${workspace}/.git/objects`, user, baseSha, limits, excluded: [] });
+}
+
+export interface WorkTreeRead {
+  workTree: string;
+  /** A linked worktree's `.git` is a file, so its objects are the main repo's. */
+  objects: string;
+  user: AgentUser | null;
+  baseSha: string;
+  limits: ChangeLimits;
+  /** Paths relative to the work tree that the set leaves out. */
+  excluded: readonly string[];
+}
+
+export function collectWorkTree({ workTree, objects, user, baseSha, limits, excluded }: WorkTreeRead): ChangeSet {
+  const repo = rootOwnedRepo(workTree, objects, user);
+  const run = gitAsAgent(workTree, user);
   const git: Git = (args, opts = {}) => run(args, { ...opts, env: { ...repo.env, ...opts.env } });
   try {
-    return collect(git, baseSha, limits);
+    return collect(git, baseSha, limits, excluded);
   } finally {
     repo.dispose();
   }
@@ -119,9 +134,9 @@ export function containsBase(workspace: string, user: AgentUser | null, baseSha:
   }
 }
 
-function collect(git: Git, baseSha: string, limits: ChangeLimits): ChangeSet {
+function collect(git: Git, baseSha: string, limits: ChangeLimits, excluded: readonly string[]): ChangeSet {
   git(["read-tree", baseSha]);
-  git(["add", "-A"]);
+  git(["add", "-A", ...(excluded.length > 0 ? ["--", ".", ...excluded.map((path) => `:(exclude,literal)${path}`)] : [])]);
   const entries = parseRaw(git(["diff-index", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", baseSha]));
   const submodules = entries.filter((entry) => entry.mode === GITLINK_MODE).map((entry) => entry.path);
   if (submodules.length > 0) throw new ChangeSetRefused(`the change set holds submodule entries, which the factory can't push: ${submodules.slice(0, 20).join(", ")}`);

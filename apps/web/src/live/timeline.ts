@@ -616,6 +616,8 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
     }
     case "pr.pushing":
       return;
+    case "checkpoint.pushed":
+      return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", text: checkpointText(event.payload) });
     case "pr_retry.requested":
       return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", actor: event.payload.by, text: "asked to retry the PR." });
     case "answer.recorded": {
@@ -708,6 +710,8 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       return add({ key, at, kind: "notice", turn: null, level: "info", text: "The sandbox was released." });
     case "job.archived":
       return add({ key, at, kind: "notice", turn: null, level: "info", text: "The job was archived and left the board." });
+    case "checkpoints.removed":
+      return add({ key, at, kind: "notice", turn: null, level: "info", text: checkpointsRemovedText(event.payload) });
     case "pr.opened": {
       const { turn_id, number, url, evidence } = event.payload;
       view.pr = { number, url };
@@ -903,6 +907,18 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       throw new Error(`the timeline has no row for ${(unhandled as { type: string }).type}`);
     }
   }
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function checkpointText({ files, worktrees }: { files: number; worktrees: readonly { files: number }[] }): string {
+  const total = files + worktrees.reduce((sum, w) => sum + w.files, 0);
+  return [`Checkpoint saved · ${plural(total, "file")}`, ...(worktrees.length ? [plural(worktrees.length, "worktree")] : [])].join(" · ");
+}
+
+function checkpointsRemovedText({ deleted, kept }: { deleted: readonly string[]; kept: readonly { branch: string; reason: string }[] }): string {
+  const removed = deleted.length ? `Checkpoint branches removed · ${deleted.length}` : "No checkpoint branch was removed";
+  return kept.length ? `${removed} · ${kept.length} kept: ${kept[0]!.reason}` : removed;
 }
 
 function decisionText(outcome: DecisionRow["outcome"], head: string, why: string | undefined): string {

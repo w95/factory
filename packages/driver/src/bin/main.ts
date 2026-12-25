@@ -21,6 +21,7 @@ import {
   turnPaths,
 } from "../protocol";
 import { collectChanges, containsBase } from "./changes";
+import { collectCheckpoint } from "./checkpoint";
 import { readScreenshots, ScreenshotNames } from "./screenshots";
 import { execCommand, parseExecCommand, stopCommand } from "./exec-command";
 import { agentOf } from "./lens";
@@ -189,6 +190,28 @@ function changes(paths: TurnPaths, baseSha: string | undefined) {
   return { files: set.files.length, truncated: set.truncated, contains_base: containsBase(workspace, user, baseSha) };
 }
 
+/** Writes checkpoint.json only: changes.json belongs to the PR push. */
+function checkpoint(paths: TurnPaths, baseSha: string | undefined) {
+  if (!baseSha || !/^[0-9a-f]{40}$/.test(baseSha)) throw new Error("checkpoint needs the base sha");
+  const input = readInput(paths);
+  if (input === "missing" || "invalid" in input) throw new Error(`input.json is ${input === "missing" ? "missing" : "invalid"}`);
+  let read: ReturnType<typeof collectCheckpoint>;
+  try {
+    read = collectCheckpoint(workspaceOf(input), agentUser(harnessProfile(input)), baseSha, {
+      maxFiles: flag("--max-files"),
+      maxBytes: flag("--max-bytes"),
+      maxFileBytes: flag("--max-file-bytes"),
+    });
+  } catch (error) {
+    if (error instanceof ChangeSetRefused) return { refused: error.message.slice(0, 2_000) };
+    throw error;
+  }
+  const draft = `${paths.checkpoint}.${process.pid}`;
+  writeFileSync(draft, JSON.stringify(read), { mode: 0o600 });
+  renameSync(draft, paths.checkpoint);
+  return { files: read.main.files.length, worktrees: read.worktrees.length, skipped: read.skipped.length };
+}
+
 function screenshots(paths: TurnPaths, turn: TurnId, names: readonly string[]) {
   const claimed = ScreenshotNames.parse(names);
   const input = readInput(paths);
@@ -261,10 +284,12 @@ async function main(): Promise<void> {
       return void (await print(`${JSON.stringify(await reap(paths))}\n`));
     case "changes":
       return void (await print(`${JSON.stringify(changes(paths, flags[0]))}\n`));
+    case "checkpoint":
+      return void (await print(`${JSON.stringify(checkpoint(paths, flags[0]))}\n`));
     case "screenshots":
       return screenshots(paths, turn, flags);
     default:
-      process.stderr.write("usage: driver.mjs start|run|follow|reap|changes|screenshots <turn> [--after <seq> --max-ms <ms>] [<base sha> --max-files <n> --max-bytes <n> --max-file-bytes <n>] [<name.png>...] | exec-command <id> <workspace> <base64 text> | stop-command <id>\n");
+      process.stderr.write("usage: driver.mjs start|run|follow|reap|changes|checkpoint|screenshots <turn> [--after <seq> --max-ms <ms>] [<base sha> --max-files <n> --max-bytes <n> --max-file-bytes <n>] [<name.png>...] | exec-command <id> <workspace> <base64 text> | stop-command <id>\n");
       process.exitCode = 2;
   }
 }

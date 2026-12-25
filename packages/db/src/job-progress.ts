@@ -88,6 +88,7 @@ import {
 } from "@factory/events";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { openAttempt } from "./attempts";
+import { unremovedCheckpoints } from "./checkpoint-removal";
 import { lastDeliveryAt } from "./deliveries";
 import { sandboxNameOf } from "./jobs";
 import { type PrState, prStateOf } from "./pr";
@@ -393,6 +394,7 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
         checks: { planned: recipe !== null && planChecks({ recipe, packageJson: null, files: [] }).checks.length > 0, started: checkRuns, finished: checked },
         webhooks: { lastDeliveryAt: await lastDeliveryAt(tx, "github") },
         reactorFailure: reactorFailuresOf(row.reactorFailure).running,
+        checkpoints: { unremoved: row.stage === "merged" || row.stage === "failed" ? await unremovedCheckpoints(tx, job) : null },
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },

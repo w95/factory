@@ -7,6 +7,7 @@ import { type PlacedAttachments, placeAttachments } from "./attachments";
 import type { OpenPrInput } from "../pr/open-pr";
 import { jobPolicy, recordSignIn, turnCredential, writeBackLogin } from "./connection";
 import type { TurnDeps } from "./deps";
+import { startCheckpoints } from "./checkpoint";
 import { attachSandbox, prepareWorkspace, refreshBase } from "./ensure-sandbox";
 import { setupWorkspace } from "./setup-workspace";
 import { type StreamEnd, streamTurn } from "./stream-turn";
@@ -192,7 +193,13 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
       return;
     }
     case "follow": {
-      const end = await streamTurn(deps, p, step);
+      const checkpoints = startCheckpoints(deps, p, step.sandboxId);
+      let end: StreamEnd;
+      try {
+        end = await streamTurn(deps, p, step);
+      } finally {
+        await checkpoints.stop();
+      }
       if (end.kind === "finished") return;
       deps.log("the turn ended in the sandbox", { turn: p.turn.id, end });
       if (end.kind === "frozen") return endFrozen(deps, p, step.sandboxId);
