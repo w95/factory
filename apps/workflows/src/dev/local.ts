@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RETRY, SandboxGroupId, TurnId } from "@factory/core";
-import { baseSnapshotStore, beginTaskAttempt, createDatabase, enabledMcpServerNames, llmTurnToken, loadSettings, mcpTurnToken, revivePr, reviveTurn, sealingKeysFrom, unsealRepoSecrets } from "@factory/db";
+import { baseSnapshotStore, beginTaskAttempt, createDatabase, mcpServersOfTurn, llmTurnToken, loadSettings, mcpTurnToken, revivePr, reviveTurn, sealingKeysFrom, unsealRepoSecrets } from "@factory/db";
 import { loadDriverBundle } from "@factory/driver/host";
 import { baseProvision, localSandboxRoot, renderTasks, type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { FAKE_ACP_AGENT, LocalSandboxApi } from "@factory/testing";
@@ -68,7 +68,7 @@ async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Prom
       mcp: {
         baseUrl: new URL("/api/mcp", process.env.FACTORY_LLM_URL ?? "http://127.0.0.1:3000").toString(),
         tokenFor: (turn) => mcpTurnToken(sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY }), turn),
-        servers: () => enabledMcpServerNames(database.db),
+        servers: (turn) => mcpServersOfTurn(database.db, turn),
       },
       connections: connectionStore(database.db, sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY })),
       repoSecrets: (repo) => unsealRepoSecrets(database.db, sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY }), repo),

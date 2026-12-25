@@ -27,7 +27,7 @@ export default async function McpPage({ searchParams }: { searchParams: Promise<
           {notice}
         </p>
       ) : null}
-      <SettingsSection title="Servers" description="Every harness gets the servers that are on when its turn starts. Only tool calls are forwarded.">
+      <SettingsSection title="Servers" description="Every job gets the servers that are on when its turn starts, unless the New job form leaves one out. Only tool calls are forwarded.">
         {servers.length ? (
           <ul aria-label="MCP servers" className="divide-y overflow-hidden rounded-xl border bg-card shadow-xs/5">
             {servers.map((row) => (

@@ -46,6 +46,7 @@ const TURN_REFUSALS: { readonly [R in McpRefusal]: { status: number; code: numbe
   unknown_turn: { status: 403, code: GATEWAY.turnRefused, message: "this token's turn is unknown" },
   not_running: { status: 403, code: GATEWAY.turnRefused, message: "this token's turn is not running" },
   expired: { status: 403, code: GATEWAY.turnRefused, message: "this token's turn is past its deadline" },
+  not_picked: { status: 403, code: GATEWAY.turnRefused, message: "this server was not picked for the job" },
   too_many_calls: { status: 429, code: GATEWAY.limit, message: `a turn may send ${MCP_LIMITS.callsPerTurn} MCP messages` },
   too_many_open_calls: { status: 429, code: GATEWAY.limit, message: `a turn may hold ${MCP_LIMITS.openCallsPerTurn} MCP calls open at once` },
 };

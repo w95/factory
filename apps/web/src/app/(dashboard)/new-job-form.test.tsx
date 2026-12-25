@@ -41,6 +41,8 @@ mock.module("../../jobs/actions", () => ({
 }));
 
 // An SSR test file earlier in the same run can load Base UI without a document, which fixes its layout effect to a no-op and keeps the picker's popup unmounted.
+const pushed: string[] = [];
+mock.module("next/navigation", () => ({ useRouter: () => ({ push: (href: string) => pushed.push(href) }) }));
 mock.module("@base-ui/utils/useIsoLayoutEffect", () => ({ useIsoLayoutEffect: useLayoutEffect }));
 const { act, cleanup, render, waitFor } = await import("@testing-library/react");
 const { NewJobForm } = await import("./new-job-form");
@@ -243,24 +245,63 @@ test("typing hides the starting points without removing them, so the centered co
   expect(starters()!.inert).toBe(false);
 });
 
-test("an owner gets a Connect link naming the harnesses that are not connected; everyone sees them marked and without models", async () => {
+test("an owner's picker ends in a Connect option naming the harnesses that are not connected; everyone sees them marked and without models", async () => {
   const props = { submissionId: crypto.randomUUID(), login: "octocat", repos: [{ fullName: "acme/web", preset: { harness: "claude" as const, model: null } }], connected: { claude: "api_key" as const }, preset: { harness: "claude" as const, model: null } };
+  const connectOption = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.startsWith("Connect "));
   const { rerender } = render(
     <BoardProvider initial={[]} readAt={0}>
       <NewJobForm {...props} configure />
     </BoardProvider>,
   );
-  expect(document.querySelector('a[href="/settings/harnesses"]')?.getAttribute("aria-label"), "the link sits outside the picker, so Tab reaches it").toMatch(/^Connect Codex, .+ and .+$/);
+  expect(document.querySelector('a[href="/settings/harnesses"]'), "the toolbar holds no Connect link").toBeNull();
   await openPicker();
-  expect(document.querySelector('[role="listbox"] a'), "the listbox holds only options").toBeNull();
+  expect(connectOption()?.textContent, "arrow keys reach it, as the last option").toMatch(/^Connect Codex, .+ and .+$/);
   expect(harnessGroup("Codex").textContent).toContain("not connected");
   expect(harnessGroup("Codex").querySelector('[role="option"]'), "an unconnected harness offers no model").toBeNull();
+  pushed.length = 0;
+  await act(async () => connectOption()!.click());
+  expect(pushed, "choosing it opens the Harnesses page").toEqual(["/settings/harnesses"]);
+  expect(document.querySelector<HTMLInputElement>('input[name="harness"]')?.value, "and never becomes the harness").toBe("claude");
   rerender(
     <BoardProvider initial={[]} readAt={0}>
       <NewJobForm {...props} />
     </BoardProvider>,
   );
-  expect(document.querySelector('a[href="/settings/harnesses"]'), "a member cannot connect one").toBeNull();
+  await openPicker();
+  expect(connectOption(), "a member cannot connect one").toBeUndefined();
+});
+
+test("the MCP menu lists the servers that are on, all picked; switching one off leaves it out of the form, and with no server there is no menu", async () => {
+  const props = { submissionId: crypto.randomUUID(), login: "octocat", repos: [{ fullName: "acme/web", preset: { harness: "claude" as const, model: null } }], connected: { claude: "api_key" as const }, preset: { harness: "claude" as const, model: null } };
+  const picked = () => [...document.querySelectorAll<HTMLInputElement>('input[name="mcp"]')].map((input) => input.value);
+  const trigger = () => document.querySelector<HTMLElement>('button[aria-label^="MCP servers"]');
+  const { rerender } = render(
+    <BoardProvider initial={[]} readAt={0}>
+      <NewJobForm {...props} mcpServers={["docs", "linear"]} configure />
+    </BoardProvider>,
+  );
+  expect(picked()).toEqual(["docs", "linear"]);
+  expect(document.querySelector('input[name="mcpPick"]'), "the form says a pick was shown").not.toBeNull();
+  expect(trigger()?.textContent).toContain("All");
+  await act(async () => trigger()!.click());
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+  const item = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((option) => option.textContent === name)!;
+  expect(item("docs").getAttribute("aria-checked")).toBe("true");
+  await act(async () => item("docs").click());
+  expect(document.querySelector('[role="menu"]'), "the menu stays open for the next switch").not.toBeNull();
+  expect(picked()).toEqual(["linear"]);
+  expect(trigger()?.getAttribute("aria-label")).toBe("MCP servers, 1 of 2 on for this job");
+  await act(async () => item("linear").click());
+  expect(picked()).toEqual([]);
+  expect(trigger()?.textContent).toContain("None");
+  expect(document.querySelector('[role="menu"] a[href="/settings/mcp"]'), "an owner can open the servers page").not.toBeNull();
+  rerender(
+    <BoardProvider initial={[]} readAt={0}>
+      <NewJobForm {...props} />
+    </BoardProvider>,
+  );
+  expect(trigger(), "no server is on").toBeNull();
+  expect(document.querySelector('input[name="mcpPick"]')).toBeNull();
 });
 
 test("an empty or blank task shows the inline reason without a request, and blank text keeps the starting points", async () => {

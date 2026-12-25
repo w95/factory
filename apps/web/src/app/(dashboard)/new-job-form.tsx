@@ -4,23 +4,25 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { type ConnectionMethod, HARNESS_IDS, HARNESSES, type HarnessId, type JobHarness, type ProviderId, turnCredentialSource } from "@factory/core";
 import { TASK_MAX } from "@factory/events";
-import { ArrowUpIcon, ChevronRightIcon, BugIcon, CheckIcon, FlaskConicalIcon, GitBranchIcon, type LucideIcon, PackageIcon, PlusIcon, SquarePlusIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronRightIcon, ChevronsUpDownIcon, BugIcon, CheckIcon, FlaskConicalIcon, GitBranchIcon, type LucideIcon, PackageIcon, PlugIcon, PlusIcon, SettingsIcon, SquarePlusIcon } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { type FormEvent, type KeyboardEvent, type ReactNode, startTransition, useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HarnessLogo } from "@/components/brand/harness-logo";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { FormError } from "@/components/form-error";
 import { Greeting } from "@/components/home/greeting";
 import { placeholderRange, STARTERS, type StarterIcon } from "@/components/home/home-model";
 import { fieldError, reachable, useHydrated } from "@/components/kit/use-form-action";
 import { insideLayer, isTyping } from "@/components/kit/use-list-keys";
 import { Button } from "@/components/ui/button";
-import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup, SelectTrigger } from "@/components/ui/select";
+import { Menu, MenuCheckboxItem, MenuGroup, MenuGroupLabel, MenuLinkItem, MenuPopup, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
+import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup, SelectSeparator, SelectTrigger } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { type ActionState, createJob } from "../../jobs/actions";
+import { MCP_PICK_FIELD } from "../../jobs/mcp-pick";
 
 // Ids this tab has submitted. A soft Back remounts the form with the server's old id, so it must not reuse one.
 const spent = new Set<string>();
@@ -56,7 +58,7 @@ const pill = "cursor-pointer outline-none transition-[background-color,border-co
 const IME_CONFIRM_MS = 100;
 
 /** `configure` is whether this person may change settings, so the composer links to the repo and harness pages. `notice` sits under the greeting. */
-export function NewJobForm({ submissionId: rendered, login, repos, connected, preset: workspace, configure = false, notice }: { submissionId: string; login: string; repos: readonly RepoOption[]; connected: Connected; preset: JobHarness; configure?: boolean; notice?: ReactNode }) {
+export function NewJobForm({ submissionId: rendered, login, repos, connected, preset: workspace, mcpServers = [], configure = false, notice }: { submissionId: string; login: string; repos: readonly RepoOption[]; connected: Connected; preset: JobHarness; mcpServers?: readonly string[]; configure?: boolean; notice?: ReactNode }) {
   const reduce = useReducedMotion();
   const [submissionId, setSubmissionId] = useState(() => (spent.has(rendered) ? crypto.randomUUID() : rendered));
   const presetOf = (fullName: string): JobHarness => {
@@ -72,6 +74,8 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
   const [blank, setBlank] = useState(false);
   const typed = task.trim() !== "";
   const [model, setModel] = useState(preset.model ?? "");
+  const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(() => new Set());
+  const router = useRouter();
   const [placeholder, setPlaceholder] = useState(0);
   // A submit before hydration would fall back to a plain GET with the fields in the URL, so submitting waits for it.
   const hydrated = useHydrated();
@@ -258,6 +262,7 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
               readOnly={pending}
               onValueChange={(value) => {
                 if (typeof value !== "string") return;
+                if (value === CONNECT_CHOICE) return router.push("/settings/harnesses");
                 const [next, nextModel] = parseChoice(value);
                 setHarness(next);
                 setModel(nextModel);
@@ -290,9 +295,75 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
                     </SelectGroup>
                   );
                 })}
+                {unconnected.length > 0 && configure ? (
+                  <>
+                    <SelectSeparator />
+                    <SelectItem value={CONNECT_CHOICE}>
+                      <span className="flex items-center gap-1.5">
+                        <PlusIcon aria-hidden className="size-3.5 shrink-0" />
+                        Connect {listed(unconnected)}
+                      </span>
+                    </SelectItem>
+                  </>
+                ) : null}
               </SelectPopup>
             </Select>
-            {unconnected.length > 0 && configure ? <ConnectHarnesses labels={unconnected} /> : null}
+            {mcpServers.length > 0 ? (
+              <>
+                <input type="hidden" name={MCP_PICK_FIELD} value="1" />
+                {mcpServers
+                  .filter((server) => !leftOut.has(server))
+                  .map((server) => (
+                    <input key={server} type="hidden" name="mcp" value={server} />
+                  ))}
+                <Menu>
+                  <MenuTrigger
+                    disabled={pending}
+                    aria-label={`MCP servers, ${mcpServers.length - leftOut.size} of ${mcpServers.length} on for this job`}
+                    className={cn(pill, "inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent")}
+                  >
+                    <PlugIcon aria-hidden className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      <span className="font-medium">MCP</span>
+                      <span className="text-muted-foreground"> · {leftOut.size === 0 ? "All" : mcpServers.length === leftOut.size ? "None" : `${mcpServers.length - leftOut.size} of ${mcpServers.length}`}</span>
+                    </span>
+                    <ChevronsUpDownIcon aria-hidden className="size-3.5 shrink-0 opacity-80" />
+                  </MenuTrigger>
+                  <MenuPopup align="start">
+                    <MenuGroup>
+                      <MenuGroupLabel>MCP servers for this job</MenuGroupLabel>
+                      {mcpServers.map((server) => (
+                        <MenuCheckboxItem
+                          key={server}
+                          variant="switch"
+                          closeOnClick={false}
+                          checked={!leftOut.has(server)}
+                          onCheckedChange={(on) =>
+                            setLeftOut((previous) => {
+                              const next = new Set(previous);
+                              if (on) next.delete(server);
+                              else next.add(server);
+                              return next;
+                            })
+                          }
+                        >
+                          <span className="font-mono">{server}</span>
+                        </MenuCheckboxItem>
+                      ))}
+                    </MenuGroup>
+                    {configure ? (
+                      <>
+                        <MenuSeparator />
+                        <MenuLinkItem render={<Link href="/settings/mcp" />}>
+                          <SettingsIcon aria-hidden />
+                          Manage servers
+                        </MenuLinkItem>
+                      </>
+                    ) : null}
+                  </MenuPopup>
+                </Menu>
+              </>
+            ) : null}
             <div className="ms-auto flex shrink-0 items-center gap-1">
               <Button type="submit" size="icon-sm" disabled={pending || !hydrated} aria-label="Start job" aria-busy={pending || undefined} className="shrink-0 rounded-full transition-[box-shadow,scale,opacity] duration-150 ease-out active:scale-[0.97] sm:size-8">
                 <AnimatePresence initial={false} mode="popLayout">
@@ -377,22 +448,8 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
 
 const STARTER_ICONS: Record<StarterIcon, LucideIcon> = { bug: BugIcon, test: FlaskConicalIcon, feature: SquarePlusIcon, upgrade: PackageIcon };
 
-/** Sits beside the picker, not in its listbox, where arrow keys only reach options. */
-function ConnectHarnesses({ labels }: { labels: readonly string[] }) {
-  const reason = `Connect ${listed(labels)}`;
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<Link href="/settings/harnesses" aria-label={reason} />}
-        className={cn(pill, "inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-muted-foreground text-xs hover:bg-accent hover:text-foreground")}
-      >
-        <PlusIcon aria-hidden className="size-3.5" />
-        <span>Connect</span>
-      </TooltipTrigger>
-      <TooltipPopup>{reason}</TooltipPopup>
-    </Tooltip>
-  );
-}
+/** The picker's last option for a person who may connect a harness. It opens the Harnesses page and never becomes the value. */
+const CONNECT_CHOICE = "connect";
 
 const modelOptions = (harness: HarnessId) => [{ value: "", label: "Default model" }, ...HARNESSES[harness].models.map((option) => ({ value: option.id, label: option.label }))];
 

@@ -173,6 +173,8 @@ export const jobs = pgTable(
     harness: text("harness").$type<HarnessId>().notNull().default("claude"),
     model: text("model"),
     harnessFrom: text("harness_from").$type<HarnessFrom>(),
+    /** The MCP servers picked for the job. Null is every server that is on. */
+    mcpServers: jsonb("mcp_servers").$type<McpServerName[]>(),
     claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** The transaction that wrote the job's job.claimed event. */
