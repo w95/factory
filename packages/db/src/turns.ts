@@ -1,22 +1,26 @@
 import {
   AttemptNumber,
+  asksSandboxQuestion,
   attemptBranch,
+  canTransition,
   type CredentialSource,
   factoryEventId,
   type HarnessId,
   JobId,
   legacySandboxCredential,
   legacyTurnCredential,
-  OUTCOMES,
   outcomeOf,
   type RecipeHash,
   RepoFullName,
   type SandboxId,
+  sandboxAskMoveId,
   settleMoveId,
   type SandboxSlot,
   type SnapshotId,
   type Stage,
   type TurnId,
+  type TurnEndReason,
+  turnEndMove,
   type TurnLife,
   type TurnOutcome,
   type TurnProgress,
@@ -40,7 +44,7 @@ import {
 } from "@factory/events";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { sandboxNameOf } from "./jobs";
-import type { Db, Queryable } from "./pool";
+import type { Db, Queryable, Tx } from "./pool";
 import { EVENT_COLUMNS, readStream } from "./read";
 import { events, jobs, turns } from "./schema";
 import { sessionShareUsd } from "./spend";
@@ -60,7 +64,7 @@ export type TurnFact =
   | { kind: "workspace_set_up"; result: SetupResult }
   | { kind: "base_refreshed"; baseSha: string }
   | { kind: "turn_started"; runId: string; sandboxId: SandboxId; deadline: Date; credential: CredentialSource }
-  | { kind: "turn_ended"; outcome: TurnOutcome; lastSeq: number; costUsd: number | null }
+  | { kind: "turn_ended"; outcome: TurnOutcome; lastSeq: number; costUsd: number | null; reason?: TurnEndReason }
   | { kind: "pr_dispatched"; requestSeq: number | null; runId: string; generation: number };
 
 export class UnknownTurn extends Error {
@@ -225,8 +229,10 @@ function factEvent(p: TurnProgress, fact: TurnFact): NewEvent {
         payload: { turn_id, run_id: fact.runId, sandbox_id: fact.sandboxId, deadline: fact.deadline.toISOString(), credential: fact.credential },
         idempotencyKey: `turn-started:${turn_id}`,
       };
-    case "turn_ended":
-      return { type: turnEnded, source, payload: { turn_id, outcome: fact.outcome, last_seq: fact.lastSeq, cost_usd: fact.costUsd }, idempotencyKey: `turn-ended:${turn_id}` };
+    case "turn_ended": {
+      const reason = fact.outcome === "failed_sandbox" ? fact.reason : undefined;
+      return { type: turnEnded, source, payload: { turn_id, outcome: fact.outcome, last_seq: fact.lastSeq, cost_usd: fact.costUsd, ...(reason && { reason }) }, idempotencyKey: `turn-ended:${turn_id}` };
+    }
     case "pr_dispatched":
       return fact.generation === 1
         ? { type: prDispatched, source, payload: { turn_id, request_seq: fact.requestSeq, run_id: fact.runId }, idempotencyKey: `pr-dispatched:${turn_id}` }
@@ -239,16 +245,28 @@ function factEvent(p: TurnProgress, fact: TurnFact): NewEvent {
   }
 }
 
+type TurnEndedFact = Extract<TurnFact, { kind: "turn_ended" }>;
+
+/** A job in a stage that cannot move to waiting for its sandbox (pr) gets no sandbox question, so its turn ends as a plain sandbox failure. */
+async function withAskableReason(tx: Tx, job: JobId, fact: TurnEndedFact): Promise<TurnEndedFact> {
+  if (!asksSandboxQuestion(fact.outcome, fact.reason)) return fact;
+  const [row] = await tx.select({ stage: jobs.stage }).from(jobs).where(eq(jobs.id, job));
+  if (row && canTransition(row.stage, "waiting", "sandbox")) return fact;
+  return { kind: "turn_ended", outcome: fact.outcome, lastSeq: fact.lastSeq, costUsd: fact.costUsd };
+}
+
 export async function recordTurnFact(db: Db, p: TurnProgress, fact: TurnFact): Promise<"recorded" | "already" | "conflict"> {
   const stream = attemptStream(p.job.id, p.attempt);
   try {
     return await db.transaction(async (tx) => {
-      const [row] = await insertEvents(tx, stream, [factEvent(p, fact)], { expectedVersion: p.attemptVersion });
+      const written = fact.kind === "turn_ended" ? await withAskableReason(tx, p.job.id, fact) : fact;
+      const [row] = await insertEvents(tx, stream, [factEvent(p, written)], { expectedVersion: p.attemptVersion });
       if (!row?.inserted) return "already";
-      if (fact.kind === "turn_ended") await wakeJob(tx, p.job.id);
-      const failsJobWith = fact.kind === "turn_ended" ? OUTCOMES[fact.outcome].failsJobWith : null;
-      if (failsJobWith) {
-        const eventId = failsJobWith === "stop" ? settleMoveId("stop", p.job.id, p.attempt) : factoryEventId(failsJobWith, p.turn.id);
+      if (written.kind === "turn_ended") await wakeJob(tx, p.job.id);
+      const move = written.kind === "turn_ended" ? turnEndMove(written.outcome, written.outcome === "failed_sandbox" ? written.reason : null) : null;
+      if (move?.stage === "waiting") await moveStage(tx, p.job.id, { stage: "waiting", at: row.createdAt, eventId: sandboxAskMoveId(p.turn.id) });
+      else if (move) {
+        const eventId = move.cause === "stop" ? settleMoveId("stop", p.job.id, p.attempt) : factoryEventId(move.cause, p.turn.id);
         await moveStage(tx, p.job.id, { stage: "failed", at: row.createdAt, eventId, branch: attemptBranch(p.job.key, p.attempt) });
       }
       return "recorded";
@@ -268,14 +286,19 @@ export async function turnCostUsd(db: Db, p: TurnProgress, settleMs: number): Pr
   return row?.usd ?? null;
 }
 
-async function recordEnd(db: Db, p: TurnProgress, outcome: TurnOutcome, settleMs: number): Promise<void> {
-  await recordTurnFact(db, p, { kind: "turn_ended", outcome, lastSeq: p.turn.ingestedSeq, costUsd: await turnCostUsd(db, p, settleMs) });
+async function recordEnd(db: Db, p: TurnProgress, outcome: TurnOutcome, settleMs: number, reason?: TurnEndReason): Promise<"recorded" | "already" | "conflict"> {
+  return recordTurnFact(db, p, { kind: "turn_ended", outcome, lastSeq: p.turn.ingestedSeq, costUsd: await turnCostUsd(db, p, settleMs), ...(reason && { reason }) });
 }
 
-export async function endTurnUnlessDecided(db: Db, turn: TurnId, outcome: TurnOutcome, { settleMs }: { settleMs: number }): Promise<void> {
+/**
+ * "ended": this call wrote the end. "decided": the turn had already ended, or its driver finished, so the end_turn step
+ * records the driver's outcome. "conflict": the attempt moved on meanwhile and nothing was written; the caller decides again.
+ */
+export async function endTurnUnlessDecided(db: Db, turn: TurnId, outcome: TurnOutcome, { settleMs, reason }: { settleMs: number; reason?: TurnEndReason }): Promise<"ended" | "decided" | "conflict"> {
   const fresh = await loadTurnProgress(db, turn);
-  if (fresh.turn.life.phase === "ended" || fresh.turn.finished) return;
-  await recordEnd(db, fresh, outcome, settleMs);
+  if (fresh.turn.life.phase === "ended" || fresh.turn.finished) return "decided";
+  const recorded = await recordEnd(db, fresh, outcome, settleMs, reason);
+  return recorded === "recorded" ? "ended" : recorded === "already" ? "decided" : "conflict";
 }
 
 /** No run is left to end the turn, so a turn whose driver already finished ends with what the driver reported. */

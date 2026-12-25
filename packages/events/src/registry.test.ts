@@ -52,6 +52,23 @@ describe("the attempt rule", () => {
     expect(Object.keys(ATTEMPT_SCOPE).sort()).toEqual([...jobTypes].sort());
   });
 
+  test("a turn.ended stored before end reasons still parses, with none, and a frozen sandbox keeps its reason", () => {
+    const ended = { turn_id: "trn_1", outcome: "failed_sandbox", last_seq: 4, cost_usd: null };
+    expect(factory.turnEnded.payload.parse(ended).reason ?? null).toBeNull();
+    expect(factory.turnEnded.payload.parse({ ...ended, reason: "frozen" }).reason).toBe("frozen");
+    expect(factory.turnEnded.payload.safeParse({ ...ended, reason: "slow" }).success).toBe(false);
+  });
+
+  test("an answer.recorded stored before sandbox sizes still parses, and a size answers only the sandbox question's upgrade", () => {
+    const answer = { question_id: "q:trn_1:sandbox", option: 0, text: "", by: "user:owner", request_id: "3f1c2a8e-0000-4000-8000-000000000001" };
+    expect(factory.answerRecorded.payload.parse(answer).sandbox_plan).toBeUndefined();
+    expect(factory.answerRecorded.payload.parse({ ...answer, question_id: "q:trn_1:2" }).sandbox_plan).toBeUndefined();
+    expect(factory.answerRecorded.payload.parse({ ...answer, sandbox_plan: "8c-16g" }).sandbox_plan).toBe("8c-16g");
+    expect(factory.answerRecorded.payload.safeParse({ ...answer, sandbox_plan: "8c-16g", option: 1 }).success).toBe(false);
+    expect(factory.answerRecorded.payload.safeParse({ ...answer, sandbox_plan: "8c-16g", question_id: "q:trn_1:pr" }).success).toBe(false);
+    expect(factory.answerRecorded.payload.safeParse({ ...answer, sandbox_plan: "3c-6g" }).success).toBe(false);
+  });
+
   test("a sandbox.reserved stored before recipes still parses, with no pinned recipe", () => {
     expect(factory.sandboxReserved.payload.parse({ name: "fx-old" }).recipe_hash ?? null).toBeNull();
     expect(factory.sandboxReserved.payload.parse({ name: "fx-new", recipe_hash: "a".repeat(64) }).recipe_hash).toBe("a".repeat(64) as never);

@@ -24,13 +24,15 @@ import { ConnectLinearInput, connectLinear } from "../sources/connect-linear";
 import { commandDepsOf, connectionStore, jobDepsOf, type JobWiring, readerOf } from "../services";
 import { BuildWarmSnapshotInput, buildWarmSnapshot } from "../warm/build-warm-snapshot";
 import { noCrash, parseSelfKill, selfKillAt } from "../turn/crash";
-import { TURN_TIMINGS, type TurnDeps } from "../turn/deps";
+import { FREEZE_PROBES, TURN_TIMINGS, type TurnDeps } from "../turn/deps";
 import { runTurn } from "../turn/run-turn";
 import { seedReadyBaseSnapshot } from "./seed-base-snapshot";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const FIXTURE = process.env.FACTORY_LOCAL_FIXTURE ?? `${REPO_ROOT}packages/testing/fixtures/acp/claude-0.110.1-turn.acp.jsonl`;
 const DELAY_MS = Number(process.env.FACTORY_LOCAL_AGENT_DELAY_MS ?? 400);
+/** A check that freezes a sandbox (`FREEZE_NEXT_FOLLOW_FILE`) sets this low to see the frozen end in seconds. */
+const PROBE_INTERVAL_MS = Number(process.env.FACTORY_LOCAL_PROBE_INTERVAL_MS ?? FREEZE_PROBES.intervalMs);
 const GROUP = SandboxGroupId.parse("sbg-local000000000000000");
 const DRIVER_DIST = process.env.FACTORY_LOCAL_DRIVER_DIST ?? `${REPO_ROOT}packages/driver/dist`;
 /** Every task run is its own process, so the sandboxes live on disk where the next run finds them. */
@@ -77,7 +79,7 @@ async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Prom
       source: { mode: "scratch" },
       crash: noCrash,
       clock: () => new Date(),
-      timings: TURN_TIMINGS,
+      timings: { ...TURN_TIMINGS, probes: { ...FREEZE_PROBES, intervalMs: PROBE_INTERVAL_MS } },
       log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "turn", msg, ...fields })),
     };
     return await run(deps, { db: database.db, tasks, sandboxes, driver, turnDeps: async () => deps, prReader: async () => null });

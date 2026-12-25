@@ -38,7 +38,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { FAILURE_TEXT, formatDuration, formatFullTime, meteringText, outcomeText, SCREENSHOT_REJECTION_TEXT, turnEndLine } from "../../../live/format";
+import { FAILURE_TEXT, formatDuration, formatFullTime, meteringText, outcomeText, SCREENSHOT_REJECTION_TEXT, turnEndLine, upgradeText } from "../../../live/format";
 import type { ControlPhase, TimelineItem, TurnMark } from "../../../live/timeline";
 import { useNow } from "../../../live/use-now";
 import type { Entry } from "./model";
@@ -443,9 +443,13 @@ const CAUSE_TEXT: Readonly<Record<StoredCause, string>> = {
   ci_failed: "CI failed",
   turn_failed: "the turn failed",
   retry: "for the new attempt",
+  sandbox: "the sandbox stopped answering",
   watchdog: FAILURE_TEXT.watchdog,
   reclaim: FAILURE_TEXT.reclaim,
 };
+
+/** A sandbox question answered Keep stopped fails the job with the same cause that asked it, so the row says which. */
+const stageCauseText = (item: Of<"stage">) => (item.to === "failed" && item.cause === "sandbox" ? "kept stopped after the sandbox stopped answering" : CAUSE_TEXT[item.cause]);
 
 function AttemptDivider({ item }: { item: Of<"attempt"> }) {
   const ended = item.failure === "turn_failed" && item.outcome ? `${FAILURE_TEXT.turn_failed}: ${outcomeText(item.outcome, null)}` : FAILURE_TEXT[item.failure];
@@ -457,7 +461,15 @@ function AttemptDivider({ item }: { item: Of<"attempt"> }) {
       </h2>
       <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/40 px-3 py-2 text-xs leading-relaxed">
         <p className="text-pretty text-muted-foreground">
-          <Who actor={item.by} /> retried the job after attempt {item.n - 1} ended: {ended.toLowerCase()}.
+          {item.upgrade ? (
+            <>
+              <Who actor={item.by} /> {upgradeText(item.upgrade)}, after attempt {item.n - 1} ended: {ended.toLowerCase()}. The repository keeps that size for its later jobs.
+            </>
+          ) : (
+            <>
+              <Who actor={item.by} /> retried the job after attempt {item.n - 1} ended: {ended.toLowerCase()}.
+            </>
+          )}
           {item.pr ? (
             <>
               {" "}
@@ -505,8 +517,9 @@ export function ActivityRow({ entry, job }: { entry: Entry; job: string }) {
           <Line entry={entry} icon={ArrowRightIcon} tone={item.to === "failed" ? "destructive" : "muted"}>
             <span className="flex flex-wrap items-center gap-2">
               <StageBadge stage={item.to} />
-              <span className="text-muted-foreground">{CAUSE_TEXT[item.cause]}</span>
+              <span className="text-muted-foreground">{stageCauseText(item)}</span>
             </span>
+            {item.to === "waiting" && item.cause === "sandbox" ? <span className="text-pretty text-muted-foreground">The factory asks whether to start over on a larger sandbox or keep the job stopped.</span> : null}
           </Line>
         )
       );

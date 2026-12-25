@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { turnPrompt } from "./prompts";
 import { controlIdOf } from "./controls";
 import { AttemptNumber, JobId, RepoFullName, SandboxId, TurnId } from "./ids";
-import { canTurnTransition, isTerminalTurn, TURN_KINDS, nextTurnStep, OUTCOMES, outcomeOf, StopReason, TURN_STATES, TurnOutcome, type TurnProgress, type TurnState } from "./turns";
+import { asksSandboxQuestion, canTurnTransition, isTerminalTurn, TURN_KINDS, nextTurnStep, OUTCOMES, outcomeOf, StopReason, TURN_STATES, turnEndMove, TurnOutcome, type TurnProgress, type TurnState } from "./turns";
 
 const allowed: [TurnState, TurnState][] = [
   ["pending", "running"],
@@ -97,4 +97,28 @@ describe("turn outcomes", () => {
 test("TURN_KINDS has no nudge or handback, and TASK_MAX is unchanged", () => {
   expect(TURN_KINDS).toEqual(["start", "answer", "steer", "ci_fix", "conflict", "changes"]);
   expect(Math.max(...TURN_KINDS.map((kind) => turnPrompt(kind, "").length)), "the longest opener, which TASK_MAX follows, is conflict's").toBe(turnPrompt("conflict", "").length);
+});
+
+describe("turnEndMove", () => {
+  test("without a reason it is the outcome's own move, so every caller of failsJobWith reads the same", () => {
+    for (const outcome of TurnOutcome.options) {
+      const cause = OUTCOMES[outcome].failsJobWith;
+      const expected = cause ? ({ stage: "failed", cause } as const) : null;
+      expect(turnEndMove(outcome, undefined), outcome).toEqual(expected);
+      expect(turnEndMove(outcome, null), outcome).toEqual(expected);
+    }
+  });
+
+  test("a frozen sandbox asks the sandbox question instead of failing the job", () => {
+    expect(turnEndMove("failed_sandbox", "frozen")).toEqual({ stage: "waiting", cause: "sandbox" });
+    expect(asksSandboxQuestion("failed_sandbox", "frozen")).toBe(true);
+  });
+
+  test("the frozen reason asks only on a failed_sandbox turn", () => {
+    for (const outcome of TurnOutcome.options.filter((o) => o !== "failed_sandbox")) {
+      expect(asksSandboxQuestion(outcome, "frozen"), outcome).toBe(false);
+      expect(turnEndMove(outcome, "frozen"), outcome).toEqual(turnEndMove(outcome, null));
+    }
+    expect(asksSandboxQuestion("failed_sandbox", null)).toBe(false);
+  });
 });

@@ -1,5 +1,5 @@
-import { type Actor, type ActorId, actorOf, agentQuestionId, AttemptNumber, boardCard, CommandId, COMMANDS_PARAGRAPH, type Effect, factoryEventId, freshRunMemory, inboxItemOf, ItemKey, jobActions, factoryQuestionId, type JobId, mergeEffectId, nextJobStep, principalOf, RepoFullName, reportMoveId, SandboxId, settleMoveId, SnapshotId, type TurnId } from "@factory/core";
-import { commandEnded, commandRequested, driverChanged, mergeApproved, type ParsedLine, prFailed, turnEnded, turnRequested } from "@factory/events";
+import { type Actor, type ActorId, actorOf, agentQuestionId, AttemptNumber, boardCard, CommandId, COMMANDS_PARAGRAPH, type Effect, factoryEventId, freshRunMemory, inboxItemOf, ItemKey, jobActions, factoryQuestionId, type JobId, mergeEffectId, nextJobStep, principalOf, RepoFullName, reportMoveId, SandboxId, sandboxAskMoveId, type SandboxPlan, sandboxQuestionId, settleMoveId, SnapshotId, type TurnId } from "@factory/core";
+import { commandEnded, commandRequested, driverChanged, mergeApproved, type ParsedLine, prFailed, sandboxReserved, turnEnded, turnRequested } from "@factory/events";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
@@ -111,6 +111,63 @@ describeDb("recordIntent answers on Postgres", () => {
     });
     const refusal = { ...answer(0, ""), questionId: factoryQuestionId(c.turn) };
     expect(await recordIntent(pg.db, OWNER, c.job, refusal), "the factory's question offers no options").toEqual({ ok: false, refusal: "not_an_option" });
+  });
+
+  describe("the sandbox question", () => {
+    async function frozenJob(plan: SandboxPlan = "2c-4g") {
+      const c = started(await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Build the site", repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }, NO_LIMIT));
+      await pg.db.transaction(async (tx) => {
+        await insertEvents(tx, attemptStream(c.job, c.attempt), [
+          { type: sandboxReserved, source: "test", payload: { name: "fx-frozen", recipe_hash: null, plan } },
+          { type: turnEnded, source: "test", payload: { turn_id: c.turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: null, reason: "frozen" } },
+        ]);
+        await moveStage(tx, c.job, { stage: "waiting", at: new Date(), eventId: sandboxAskMoveId(c.turn) });
+      });
+      return { ...c, question: sandboxQuestionId(c.turn) };
+    }
+    const payloads = async (job: JobId) => (await answers(job)).map((e) => e.payload);
+
+    test("an upgrade with no size picked records the next size up, so the answer always names the exact size", async () => {
+      const w = await frozenJob();
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(0, ""), questionId: w.question })).toMatchObject({ ok: true });
+      expect(await payloads(w.job)).toMatchObject([{ option: 0, sandbox_plan: "4c-8g" }]);
+    });
+
+    test("a picked size larger than the attempt's is recorded, and a repeat returns the first answer with its size", async () => {
+      const w = await frozenJob();
+      const intent = { ...answer(0, ""), questionId: w.question, sandboxPlan: "8c-16g" as const };
+      expect(await recordIntent(pg.db, OWNER, w.job, intent)).toMatchObject({ ok: true });
+      expect(await recordIntent(pg.db, OWNER, w.job, intent)).toEqual({ ok: false, refusal: "already_answered", answer: { questionId: w.question, option: 0, text: "", by: "user:owner", sandboxPlan: "8c-16g" } });
+      expect(await payloads(w.job)).toMatchObject([{ sandbox_plan: "8c-16g" }]);
+    });
+
+    test("a size no larger, the largest size, and a text that picks nothing are refused, write nothing, and leave the question open", async () => {
+      const w = await frozenJob();
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(0, ""), questionId: w.question, sandboxPlan: "2c-4g" })).toEqual({ ok: false, refusal: "sandbox_not_larger", current: "2c-4g", picked: "2c-4g" });
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(0, "go to 1c-2g"), questionId: w.question }), "a size named in the text counts").toEqual({ ok: false, refusal: "sandbox_not_larger", current: "2c-4g", picked: "1c-2g" });
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(null, "not sure"), questionId: w.question })).toEqual({ ok: false, refusal: "sandbox_unclear" });
+      expect(await answers(w.job)).toEqual([]);
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(1, ""), questionId: w.question }), "Keep stopped still answers it").toMatchObject({ ok: true });
+      expect(await payloads(w.job)).toEqual([expect.not.objectContaining({ sandbox_plan: expect.anything() })]);
+
+      const largest = await frozenJob("32c-128g");
+      expect(await recordIntent(pg.db, OWNER, largest.job, { ...answer(0, ""), questionId: largest.question })).toEqual({ ok: false, refusal: "sandbox_largest", current: "32c-128g", picked: null });
+    });
+
+    test("a size on Keep stopped or on another question is not an option", async () => {
+      const w = await frozenJob();
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(1, ""), questionId: w.question, sandboxPlan: "4c-8g" })).toEqual({ ok: false, refusal: "not_an_option" });
+      const agent = await waitingJob();
+      expect(await recordIntent(pg.db, OWNER, agent.job, { ...answer(0, ""), questionId: agent.question, sandboxPlan: "4c-8g" })).toEqual({ ok: false, refusal: "not_an_option" });
+      expect([...(await answers(w.job)), ...(await answers(agent.job))]).toEqual([]);
+    });
+
+    test("the board card and its inbox item carry the sandbox for the dashboard, as a question a person must answer", async () => {
+      const w = await frozenJob();
+      const card = boardCard((await loadBoardRow(pg.db, w.job))!);
+      expect(card.attention).toMatchObject({ kind: "question", id: w.question, options: ["Upgrade and start over", "Keep stopped"], sandbox: { cause: "frozen", plan: "2c-4g" } });
+      expect(inboxItemOf(card, new Date())).toMatchObject({ kind: "question", card: { attention: { sandbox: { plan: "2c-4g" } } } });
+    });
   });
 
   describe("controls", () => {

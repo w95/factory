@@ -8,7 +8,7 @@ import * as steps from "./job-steps";
 import { DECIDERS, type JobProgress, type JobStep, JOB_LIMITS, nextJobStep, type ReactorFact } from "./job-steps";
 import { type PrObservation } from "./pr-view";
 import { COMMANDS_PARAGRAPH } from "./prompts";
-import { agentQuestionId } from "./questions";
+import { agentQuestionId, sandboxQuestionId } from "./questions";
 import { RetryRecord } from "./retry";
 import { after, decided, fresh, HEAD, observation, type Over, progress, prView, read, recorded, stageAt, turn } from "./progress-fixture";
 import { type CauseClass, DRIVER_IDLE_MS, driverOf, type EffectClass, handBackSteer, type Origin, originOf } from "./takeover";
@@ -61,6 +61,7 @@ describe("whom a step is for", () => {
       retry_refused: { fact: { kind: "retry_refused", requestId: "r1", reason: "pr_not_owned", detail: "" }, origin: "human" },
       command_ended: { fact: { kind: "command_ended", command: CommandId.parse(`cmd_${"a".repeat(24)}`), outcome: "refused" }, origin: "human" },
       checks_lost: { fact: { kind: "checks_lost", sha: HEAD, status: "failed" }, origin: "world" },
+      kept_stopped: { fact: { kind: "kept_stopped", question: sandboxQuestionId(TurnId.parse("turn_1")) }, origin: "human" },
     };
     const turnId = TurnId.parse("turn_1");
     const STEPS: { readonly [K in JobStep["kind"]]: { steps: Extract<JobStep, { kind: K }>[]; origins: Origin[] } } = {
@@ -89,6 +90,7 @@ describe("whom a step is for", () => {
       cancel_effect: { steps: [{ kind: "cancel_effect", effect: EFFECTS["merge_pr:auto"].effect, attempt: 1, reason: "stopped" }], origins: ["world"] },
       give_up_effect: { steps: [{ kind: "give_up_effect", effect: EFFECTS["merge_pr:auto"].effect, attempt: 6, error: "lost" }], origins: ["world"] },
       start_checks: { steps: [{ kind: "start_checks", sha: HEAD }], origins: ["world"] },
+      set_repo_plan: { steps: [{ kind: "set_repo_plan", plan: "4c-8g", requestId: "r1", by: "user:u1" }], origins: ["human"] },
       wait: { steps: [{ kind: "wait", until: null, on: "driver" }], origins: ["world"] },
     };
     for (const [kind, { steps: fixtures, origins }] of Object.entries(STEPS)) {
@@ -110,6 +112,7 @@ describe("whom a step is for", () => {
       "decidePrRetry",
       "decideSettle",
       "decideChecks",
+      "decideSandboxAnswer",
       "decideRetry",
       "decideQuestion",
       "decideStart",

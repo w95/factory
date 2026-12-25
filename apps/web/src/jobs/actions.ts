@@ -1,11 +1,11 @@
 "use server";
 
-import { ActorId, ANSWER_TEXT_MAX, type Answer, AttemptNumber, COMMAND_LIMITS, ControlRequest, ItemKey, JobId, MESSAGE_TEXT_MAX, NOTE_MAX, QuestionId, type Stage, TurnId } from "@factory/core";
+import { ActorId, ANSWER_TEXT_MAX, type Answer, AttemptNumber, COMMAND_LIMITS, ControlRequest, isSandboxQuestionId, ItemKey, JobId, MESSAGE_TEXT_MAX, NOTE_MAX, QuestionId, SANDBOX_OPTION, SandboxPlan, type Stage, TurnId } from "@factory/core";
 import { controlIntent, type IntentRefusal, loadSettings, resolveActors, submitIntent } from "@factory/db";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { jobPath } from "@factory/core";
-import { commandMessage, dismissMessage, driverMessage, NO_TEXT, retryJobMessage } from "./refusals";
+import { commandMessage, dismissMessage, driverMessage, NO_TEXT, retryJobMessage, sandboxAnswerMessage } from "./refusals";
 import { retryPr as retry } from "./retry-pr";
 import { MCP_PICK_FIELD } from "./mcp-pick";
 import { NewJobForm, notConnected, START_REFUSALS, startJob } from "./start-job";
@@ -45,15 +45,18 @@ export type AnswerState =
   | { kind: "recorded" }
   | { kind: "already_answered"; answer: Omit<Answer, "questionId"> }
   | { kind: "closed" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; field?: "sandboxPlan" };
 
-const AnswerForm = z.strictObject({
-  job: JobId,
-  question: QuestionId,
-  option: z.coerce.number().int().min(0).max(2).nullable(),
-  text: z.string().max(ANSWER_TEXT_MAX, `Keep the answer under ${ANSWER_TEXT_MAX} characters.`),
-  requestId: z.uuid(),
-});
+const AnswerForm = z
+  .strictObject({
+    job: JobId,
+    question: QuestionId,
+    option: z.coerce.number().int().min(0).max(2).nullable(),
+    text: z.string().max(ANSWER_TEXT_MAX, `Keep the answer under ${ANSWER_TEXT_MAX} characters.`),
+    requestId: z.uuid(),
+    sandboxPlan: SandboxPlan.nullable(),
+  })
+  .refine((a) => a.sandboxPlan === null || (isSandboxQuestionId(a.question) && a.option === SANDBOX_OPTION.upgrade), { message: "A sandbox size goes only with Upgrade and start over.", path: ["sandboxPlan"] });
 
 export async function answerQuestion(_previous: AnswerState, form: FormData): Promise<AnswerState> {
   const me = await requirePrincipal();
@@ -63,13 +66,17 @@ export async function answerQuestion(_previous: AnswerState, form: FormData): Pr
     option: form.get("option") || null,
     text: String(form.get("text") ?? ""),
     requestId: form.get("requestId"),
+    sandboxPlan: form.get("sandboxPlan") || null,
   });
-  if (!input.success) return { kind: "error", message: input.error.issues[0]?.message ?? "The answer is incomplete." };
-  const { job, question, option, requestId } = input.data;
+  if (!input.success) {
+    const issue = input.error.issues[0];
+    return { kind: "error", message: issue?.message ?? "The answer is incomplete.", ...(issue?.path[0] === "sandboxPlan" && { field: "sandboxPlan" as const }) };
+  }
+  const { job, question, option, requestId, sandboxPlan } = input.data;
   const text = input.data.text.trim();
   if (option === null && !text) return { kind: "error", message: "Write an answer first." };
   try {
-    const result = await submitIntent(db().db, tasks, me, job, { kind: "answer", questionId: question, option, text, requestId });
+    const result = await submitIntent(db().db, tasks, me, job, { kind: "answer", questionId: question, option, text, requestId, ...(sandboxPlan && { sandboxPlan }) });
     if (result.ok) return { kind: "recorded" };
     switch (result.refusal) {
       case "already_answered": {
@@ -80,6 +87,11 @@ export async function answerQuestion(_previous: AnswerState, form: FormData): Pr
         return { kind: "closed" };
       case "not_an_option":
         return { kind: "error", message: "The question did not offer that option." };
+      case "sandbox_not_larger":
+        return { kind: "error", message: sandboxAnswerMessage(result), field: "sandboxPlan" };
+      case "sandbox_largest":
+      case "sandbox_unclear":
+        return { kind: "error", message: sandboxAnswerMessage(result) };
       case "role":
         return { kind: "error", message: NO_TEXT.role };
       case "job_unknown":

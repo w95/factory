@@ -1,4 +1,4 @@
-import { actorOf, BaseSnapshotBuildId, McpServerName, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
+import { actorOf, BaseSnapshotBuildId, sandboxAskMoveId, McpServerName, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
 import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, mcpTurnToken, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { type DriverBundle, loadDriverBundle, spentAuth, StoredTurnInput, TurnInput, turnPaths } from "@factory/driver/host";
@@ -29,7 +29,8 @@ const LLM_KEY = sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: "k".repeat(32) });
 
 const run = (runId: string, last = false): TaskAttempt => ({ runId, last });
 
-const FAST_TIMINGS: TurnTimings = { segmentMs: 30_000, reattachDelayMs: () => 10, batchLines: 4, batchMs: 20, setupMs: 60_000 };
+const FAST_TIMINGS: TurnTimings = { segmentMs: 30_000, reattachDelayMs: () => 10, batchLines: 4, batchMs: 20, setupMs: 60_000, probes: { timeoutMs: 5_000, intervalMs: 20, frozenAfter: 3 } };
+const UNANSWERED_PROBE = "the sandbox did not answer a probe";
 
 /** Reached only by an attempt that pinned a recipe. */
 const SETUP_POINTS: readonly CrashPoint[] = ["after-setup-launch", "after-setup"];
@@ -340,7 +341,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   describe("the kill matrix: a run that dies at any point converges to the clean run's events", () => {
-    test.each(CRASH_POINTS.filter((point) => point !== "after-refresh-fetch" && !SETUP_POINTS.includes(point)).flatMap((point) => [1, 2].map((k) => [point, k] as const)))(
+    test.each(CRASH_POINTS.filter((point) => point !== "after-refresh-fetch" && point !== "after-frozen-turn-ended" && !SETUP_POINTS.includes(point)).flatMap((point) => [1, 2].map((k) => [point, k] as const)))(
       "%s, hit %d",
       async (point, k) => {
         const reference = await clean();
@@ -762,6 +763,135 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
     TIMEOUT,
   );
 
+  describe("a sandbox that stops answering", () => {
+    const probeFailures = (logged: string[]) => logged.filter((msg) => msg === UNANSWERED_PROBE).length;
+    const logging = () => {
+      const logged: string[] = [];
+      return { logged, log: (msg: string) => void logged.push(msg) };
+    };
+    const ends = async (s: Scenario) => (await attemptFacts(s, "turn.ended")).map((e) => e.payload);
+    const stageOf = async (s: Scenario) => (await pg.db.select().from(schema.jobs).where(eq(schema.jobs.id, s.claimed.job)))[0];
+    const sandboxOf = async (s: Scenario) => {
+      const p = await loadTurnProgress(pg.db, s.claimed.turn);
+      if (p.sandbox.state !== "attached") throw new Error("no sandbox attached");
+      return p.sandbox.sandboxId;
+    };
+    const frozenEnd = (s: Scenario) => ({ turn_id: s.claimed.turn, outcome: "failed_sandbox", last_seq: expect.any(Number), cost_usd: expect.anything(), reason: "frozen" });
+
+    test(
+      "three unanswered probes end the turn failed_sandbox frozen, move the job to waiting with cause sandbox, and terminate the sandbox",
+      async () => {
+        const { logged, log } = logging();
+        const s = await scenario({ log });
+        api.freezeOnNextFollow();
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-frozen"))).toEqual({ turnId: s.claimed.turn, outcome: "failed_sandbox" });
+        expect(probeFailures(logged)).toBe(3);
+        expect(await ends(s)).toEqual([frozenEnd(s)]);
+        expect(await stageOf(s)).toMatchObject({ stage: "waiting", stageEventId: sandboxAskMoveId(s.claimed.turn) });
+        expect(await liveSandboxes(s), "runTurn terminated the frozen sandbox").toHaveLength(0);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a dropped follow whose probe is answered reattaches and the turn ends as it would have",
+      async () => {
+        const { logged, log } = logging();
+        const flaky = Object.create(api) as LocalSandboxApi;
+        let follows = 0;
+        flaky.exec = async (id, command, owner, signal) => {
+          if (command.includes(" 'follow' ") && ++follows === 1) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+          return api.exec(id, command, owner, signal);
+        };
+        const s = await scenario({ log }, { sandboxApi: flaky as unknown as SandboxApi });
+        expect((await runTurn(s.deps, s.claimed.turn, run("trn-answered"))).outcome).toBe("done");
+        expect(follows).toBeGreaterThan(1);
+        expect(probeFailures(logged)).toBe(0);
+        expect(await eventsWithoutMessageParts(s.claimed)).toEqual((await clean()).shape);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a line committed between unanswered probes starts the count again, so a sandbox that still moves its log is never frozen",
+      async () => {
+        const { logged, log } = logging();
+        const unreachable = Object.create(api) as LocalSandboxApi;
+        let following = false;
+        unreachable.exec = async (id, command, owner, signal) => {
+          if (following && command === "true") throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+          const events = await api.exec(id, command, owner, signal);
+          if (!command.includes(" 'follow' ")) return events;
+          following = true;
+          return (async function* () {
+            for await (const event of events) {
+              yield event;
+              if (event.type === "output" && event.stream === "stdout") throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+            }
+          })();
+        };
+        const s = await scenario({ log }, { sandboxApi: unreachable as unknown as SandboxApi, agentDelayMs: 30 });
+        expect((await runTurn(s.deps, s.claimed.turn, run("trn-moving"))).outcome).toBe("done");
+        expect(probeFailures(logged), "more unanswered probes than freeze a sandbox, none of them in a row").toBeGreaterThan(3);
+        expect((await audit(s)).failures).toEqual([]);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a run that dies while probing leaves the turn running, and its retry probes again and ends it frozen",
+      async () => {
+        let dying = true;
+        const s = await scenario({
+          log: (msg) => {
+            if (dying && msg === UNANSWERED_PROBE) throw new Crash("died while probing");
+          },
+        });
+        api.freezeOnNextFollow();
+        await expect(runTurn(s.deps, s.claimed.turn, run("trn-dies"))).rejects.toBeInstanceOf(Crash);
+        expect((await loadTurnProgress(pg.db, s.claimed.turn)).turn.life.phase).toBe("running");
+        dying = false;
+        expect((await runTurn(s.deps, s.claimed.turn, run("trn-retry"))).outcome).toBe("failed_sandbox");
+        expect(await ends(s)).toEqual([frozenEnd(s)]);
+        expect((await stageOf(s))?.stage).toBe("waiting");
+        expect(await liveSandboxes(s)).toHaveLength(0);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a run that dies after the frozen end converges on one turn.ended, also when the reactor released the sandbox before the retry",
+      async () => {
+        const s = await scenario({ crash: throwOnNthHit("after-frozen-turn-ended", 1).hook });
+        api.freezeOnNextFollow();
+        await expect(runTurn(s.deps, s.claimed.turn, run("trn-dies"))).rejects.toBeInstanceOf(Crash);
+        expect(await liveSandboxes(s), "the end is written before the terminate").toHaveLength(1);
+        await api.terminate(await sandboxOf(s));
+        expect(await runTurn({ ...s.deps, crash: noCrash }, s.claimed.turn, run("trn-retry"))).toEqual({ turnId: s.claimed.turn, outcome: "failed_sandbox" });
+        expect(await ends(s)).toEqual([frozenEnd(s)]);
+        expect(await stageOf(s)).toMatchObject({ stage: "waiting", stageEventId: sandboxAskMoveId(s.claimed.turn) });
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "past the hard deadline a frozen sandbox ends the turn stopped_deadline, not frozen",
+      async () => {
+        let now = Date.now();
+        const s = await scenario({ clock: () => new Date(now), crash: throwOnNthHit("after-driver-start", 1).hook }, { agentDelayMs: 2_000 });
+        await expect(runTurn(s.deps, s.claimed.turn, run("trn-first"))).rejects.toBeInstanceOf(Crash);
+        api.freeze(await sandboxOf(s));
+        now += 4 * 3_600_000;
+        expect((await runTurn({ ...s.deps, crash: noCrash }, s.claimed.turn, run("trn-late"))).outcome).toBe("stopped_deadline");
+        expect((await ends(s))[0]).not.toHaveProperty("reason");
+        expect((await stageOf(s))?.stage).toBe("failed");
+        const { pgid } = JSON.parse(readFileSync(`${api.root}/factory/turns/${s.claimed.turn}/agent.pid`, "utf8")) as { pgid: number };
+        process.kill(-pgid, "SIGKILL");
+      },
+      TIMEOUT,
+    );
+  });
+
   test(
     "dropped execs at the reattach of a live driver fail the attempt for Render to retry, and never end the turn or reap its driver",
     async () => {
@@ -821,6 +951,8 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
       expect(execs, "no retry against a gone sandbox").toBe(1);
       const [job] = await pg.db.select().from(schema.jobs).where(eq(schema.jobs.id, s.claimed.job));
       expect(job?.stage).toBe("failed");
+      const [ended] = (await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt))).filter((e) => e.type === "turn.ended");
+      expect(ended?.payload, "a gone sandbox is not frozen: no question").not.toHaveProperty("reason");
     },
     TIMEOUT,
   );

@@ -1,6 +1,6 @@
 # Proposal: sandbox size, checkpoints and the upgrade question
 
-Status: slice 1 is built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
+Status: slices 1 and 3 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
 
 ## Why
 
@@ -36,6 +36,12 @@ The owner made these on 2026-12-25.
 | Compute estimate | Priced by sandbox size. Built in slice 1. |
 | "Largest sandbox" setting | Removed. Nothing reads a cap while a person makes each decision. |
 | Delivery | One pull request per slice. |
+| How "upgrade and start over" restarts | As a new attempt, through the Retry path: a new sandbox, a fresh clone, a new session. The branch becomes `factory/<key>-aN` and an open PR is closed as superseded. |
+| A job on its last attempt | An upgrade the owner asked for does not count against `MAX_ATTEMPTS`. |
+| An answer by issue comment or Slack reply | Picking the upgrade without a size means the next size up. A reply may name a size. |
+| When the `-wip` branch is deleted | When the job merges, is stopped, or is pruned. A failed job keeps it. |
+| CI on checkpoint pushes | The checkpoint commit message carries `[skip ci]`. |
+| GitHub's write limit | Checkpoints back off as more jobs run, from every 5 minutes up to every 15, and never use more than about half the budget. PR pushes go first. |
 
 ## Design
 
@@ -49,18 +55,26 @@ The owner made these on 2026-12-25.
 
 ### 2. Memory limits
 
-Sandbox creation adds these to `env`, derived from the pinned plan. The limit is the plan's memory minus a 512 MB reserve for the OS, the driver and the agent.
+Sandbox creation adds these to `env`, derived from the pinned plan. The limit is the plan's memory minus a 768 MB reserve for the OS, the driver, the agent and the part of the plan's memory the machine never reports (a 4 GB sandbox reports about 3.9 GB).
 
 - `FACTORY_SANDBOX_MEMORY_MB` and `FACTORY_SANDBOX_CPUS`, so any tool can read the size.
-- One variable per runtime that has a heap limit: Node (`NODE_OPTIONS=--max-old-space-size`), the JVM, Go (`GOMEMLIMIT`) and .NET. The exact variable of each is checked against that runtime's documentation when this slice is built.
+- `NODE_OPTIONS=--max-old-space-size`, `JAVA_TOOL_OPTIONS=-Xmx` and `GOMEMLIMIT`. Node and the JVM stop well below the sandbox's memory unless told otherwise, and Go's collector is told where to start working harder. Runtimes with no limit of their own (.NET, Python, Rust) need nothing.
 
-The factory skill in the sandbox gains one rule: do not raise a memory limit of any tool. If a build runs out of memory or hangs, call `request_larger_sandbox`.
+The factory skill in the sandbox gains one rule: do not raise a memory limit of any tool. If a build runs out of memory, say so in the report. Slice 5 adds `request_larger_sandbox` for that.
 
-### 3. Detecting a frozen sandbox
+### 3. Detecting a frozen sandbox (built)
 
 After a dropped follow segment, `runTurn` runs a probe: `true` with a 30 second timeout. Three failed probes in a row, one minute apart, with no new line committed in between, mean the sandbox is frozen. The turn ends with outcome `failed_sandbox` and a new field `reason: "frozen"`, and `runTurn` terminates the sandbox. That takes about 15 minutes instead of 3 hours.
 
+Built in slice 3, with three additions. [turn-contract.md](../turn-contract.md) §7 has the rules.
+
+- The follow step also probes once before it starts the driver, so a retried run on a sandbox that is already frozen concludes in three probes.
+- A sandbox that Render removed before the frozen end was written ends the turn as a plain `failed_sandbox`, and the job fails without a question.
+- A job in stage `pr` cannot wait for its sandbox, so a turn that freezes there also ends as a plain `failed_sandbox`.
+
 ### 4. The upgrade question
+
+Slice 3 built the platform trigger, "Upgrade and start over" and "Keep stopped". [architecture.md](../architecture.md) §5.3 and §5.6 have the rules.
 
 Two triggers open the same question:
 
@@ -69,18 +83,19 @@ Two triggers open the same question:
 
 The job moves to `waiting` with a question of a new kind. It names the cause, the current size, and what can be migrated: the live sandbox's files, the last checkpoint with its age, or nothing. The person picks one of:
 
-1. **Upgrade and start over.** A size picker, next size up preselected. The job gets a new sandbox on that size and a fresh clone of the base branch.
+1. **Upgrade and start over.** A size picker, next size up preselected. The job starts a new attempt on that size, with a fresh clone of the base branch.
 2. **Upgrade and migrate the files.** The same picker. The new sandbox starts from the last checkpoint. The option is disabled when no checkpoint exists, and the question says so.
 3. **Keep stopped.** The job fails with a text that names the cause.
 
-On an upgrade the reactor:
+On "upgrade and start over" the reactor:
 
-1. Sets `repos.sandbox_plan` to the picked size and records `repo.policy_changed` by the person who answered.
-2. Terminates the old sandbox, if it still exists.
-3. Reserves a new sandbox on the picked size. The sandbox name becomes a function of the job, the attempt and a generation, so each generation has one sandbox and a retried task converges on it.
-4. Requests a turn of a new kind `resize`. It starts a new agent session, because the old session's files were in the old sandbox. Its prompt carries a handoff note: the task, the last stage report, the agent's last message, the cause, the new memory and CPUs, and the checkpoint commit when files were migrated.
+1. Sets `repos.sandbox_plan` to the picked size through a narrow `setRepoSandboxPlan`, keyed by the answer's request id. It never lowers the size.
+2. Releases the old sandbox, if it still exists.
+3. Opens a new attempt through the Retry path. `reserve_sandbox` reads the repo's size, so the new attempt runs on it. Its start prompt carries a handoff note: the cause and the new memory and CPUs.
 
-The attempt, its branch and any PR stay the same.
+An upgrade does not count against `MAX_ATTEMPTS`. A reply by issue comment or Slack that picks the upgrade without a size means the next size up.
+
+"Upgrade and migrate the files" (slice 5) keeps the attempt, its branch and any PR, and needs a second sandbox inside the attempt. Its design waits for that slice.
 
 ### 5. Checkpoints
 
@@ -92,7 +107,9 @@ A checkpoint is the workspace's change set, pushed by the Workflow side. The san
 - A checkpoint whose tree equals the last one pushes nothing.
 - Fact: `checkpoint.pushed { turn_id, sha, files }` on the attempt stream, key `checkpoint:<turn>:<tree sha>`.
 - A checkpoint that fails or times out is logged and skipped. It never fails the turn.
-- The `-wip` branches are deleted when the job reaches a final stage.
+- The `-wip` branches are deleted when the job merges, is stopped, or is pruned. A failed job keeps them, because that is when the saved work is needed.
+- The commit message carries `[skip ci]`.
+- The interval stretches from 5 minutes up to 15 as more jobs run, so checkpoints use at most about half of GitHub's write budget for the installation, and a PR push never waits behind one.
 
 ### 6. Note when an agent raises a limit
 
@@ -102,7 +119,7 @@ If a turn's command line sets a memory limit above the factory's (for example `-
 
 - **Several heavy processes at once.** Each runtime limit is per process. Two builds in parallel can still fill the sandbox. Frozen detection and the question cover that case.
 - **Local commit history.** A checkpoint is one commit of the tree against the base. The agent's own commits and their messages are not kept.
-- **Work since the last checkpoint.** A frozen sandbox loses up to 5 minutes.
+- **Work since the last checkpoint.** A frozen sandbox loses up to 5 minutes, or up to 15 when many jobs run.
 - **Untracked build state.** `node_modules`, caches and local databases are rebuilt in the new sandbox by the recipe's setup.
 - **Unattended runs.** A job that hits the question at night waits for a person.
 
@@ -117,7 +134,7 @@ Each slice is one pull request and is useful alone.
 
 1. Sandbox size and pricing by size. **Built.**
 2. Memory limits: the `env` values and the factory skill rule.
-3. Frozen detection, and the question with "upgrade and start over" and "keep stopped".
+3. Frozen detection, and the question with "upgrade and start over" and "keep stopped". **Built.**
 4. Checkpoints to the `-wip` branch, linked worktrees included.
 5. "Upgrade and migrate the files", and the agent's `request_larger_sandbox` tool.
 6. The Inbox note when an agent raises a limit.

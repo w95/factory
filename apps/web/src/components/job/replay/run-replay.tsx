@@ -460,7 +460,7 @@ function Header({ job, view, status, now, liveSince, titled }: { job: string; vi
             {!turn && view.stage === "queued" ? (
               <WaitingForSlot />
             ) : turn && isTerminalTurn(turn.state) ? (
-              <TurnEnd text={turn.outcome ? turnEndText(turn.n, turn.outcome, view.repo) : `Turn ${turn.n} ${STATE_TEXT[turn.state].toLowerCase()}`} failed={turn.state === "failed"} />
+              <TurnEnd text={turn.outcome ? turnEndText(turn.n, turn.outcome, view.repo, turn.reason) : `Turn ${turn.n} ${STATE_TEXT[turn.state].toLowerCase()}`} failed={turn.state === "failed"} />
             ) : null}
             <Spend model={total} compute={jobCompute(view, now)} suffix={view.attempt > 1 && total.usd !== null ? " in total" : undefined} />
             {view.repo ? <span className={cn("max-w-full truncate font-mono", titled && "@md:hidden")}>{view.repo}</span> : null}

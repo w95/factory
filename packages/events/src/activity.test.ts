@@ -30,6 +30,7 @@ describe("activityOf", () => {
       fact(control({ kind: "steer", text: "use the blue button", by: "octocat" })),
       fact(control({ kind: "interrupt", attempt: 2 as never })),
       fact({ type: "answer.recorded", payload: { question_id: "q_1" as never, option: 1, text: "", by: "user:u2", request_id: "6f1c1c7e-1b9a-4d0e-9d5e-2f0c4f3e9a12" } }),
+      fact({ type: "answer.recorded", payload: { question_id: "q:turn_1:sandbox" as never, option: 0, text: "", by: "user:u2", request_id: "6f1c1c7e-1b9a-4d0e-9d5e-2f0c4f3e9a13", sandbox_plan: "4c-8g" } }),
       fact({ type: "merge.approved", payload: { attempt: 1 as never, head_sha: "a".repeat(40), by: "user:u1", request_id: "6f1c1c7e-1b9a-4d0e-9d5e-2f0c4f3e9a13" } }),
       fact({ type: "revert.retry_requested", payload: { merge_id: mergeIdOf(JOB, 3 as never), by: "user:u1", request_id: "6f1c1c7e-1b9a-4d0e-9d5e-2f0c4f3e9a14" } }),
       fact({ type: "turn.requested", payload: {} as never }),
@@ -38,6 +39,7 @@ describe("activityOf", () => {
       { actor: "octocat", action: "steered", attempt: 1, detail: "use the blue button" },
       { actor: "user:u1", action: "interrupted", attempt: 2, detail: "" },
       { actor: "user:u2", action: "answered", attempt: null, detail: "Option 2" },
+      { actor: "user:u2", action: "answered", attempt: null, detail: "Upgrade to 4 CPU, 8 GB" },
       { actor: "user:u1", action: "approved_merge", attempt: 1, detail: "at aaaaaaa" },
       { actor: "user:u1", action: "retried_revert", attempt: 3, detail: "" },
     ]);

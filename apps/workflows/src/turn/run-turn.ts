@@ -98,7 +98,7 @@ const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth, mcp: TurnMcp | nu
   ...(mcp && { mcp }),
 });
 
-const STREAM_OUTCOMES: { readonly [K in Exclude<StreamEnd["kind"], "finished">]: TurnOutcome } = {
+const STREAM_OUTCOMES: { readonly [K in Exclude<StreamEnd["kind"], "finished" | "frozen">]: TurnOutcome } = {
   lost: "failed_lost",
   not_started: "failed_start",
   protocol_mismatch: "failed_protocol",
@@ -185,6 +185,7 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
       const end = await streamTurn(deps, p, step);
       if (end.kind === "finished") return;
       deps.log("the turn ended in the sandbox", { turn: p.turn.id, end });
+      if (end.kind === "frozen") return endFrozen(deps, p, step.sandboxId);
       if (end.kind !== "sandbox_gone") await reapQuietly(deps, p, step.sandboxId);
       return writeBackAndEnd(deps, p, STREAM_OUTCOMES[end.kind]);
     }
@@ -200,6 +201,21 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
       await recordTurnFact(db, p, { kind: "pr_dispatched", requestSeq: step.requestSeq, runId: prRun, generation: 1 });
       return;
     }
+  }
+}
+
+/**
+ * The end is written before the terminate, and only the run that wrote it terminates. A run that dies after the end
+ * leaves the sandbox to the reactor's release. One that dies before it, or loses the write, finds the sandbox still
+ * there and probes it again, so it never finds it gone by its own hand.
+ */
+async function endFrozen(deps: TurnDeps, p: TurnProgress, sandboxId: SandboxId): Promise<void> {
+  if ((await endTurnUnlessDecided(deps.db, p.turn.id, "failed_sandbox", { settleMs: deps.llm.openCallWaitMs, reason: "frozen" })) !== "ended") return;
+  await deps.crash("after-frozen-turn-ended");
+  try {
+    await deps.sandboxes.terminate(sandboxId);
+  } catch (error) {
+    deps.log("could not terminate the frozen sandbox; the reactor's release terminates it", { turn: p.turn.id, sandboxId, error: String(error) });
   }
 }
 

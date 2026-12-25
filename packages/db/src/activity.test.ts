@@ -23,7 +23,7 @@ describe("the activity catalog", () => {
   });
 
   test("every repo fact a person causes is activity", () => {
-    const repoWriters = new Set(["setRepoPolicy", "addRepo", "setRepoEnabled", "saveRepoSecret", "deleteRepoSecret"]);
+    const repoWriters = new Set(["setRepoPolicy and setRepoSandboxPlan", "addRepo", "setRepoEnabled", "saveRepoSecret", "deleteRepoSecret"]);
     const types = [...OWNERS].filter(([, owner]) => repoWriters.has(owner)).map(([type]) => type);
     expect(types).toHaveLength(5);
     for (const type of types) expect(HUMAN_TYPES as readonly string[], type).toContain(type);

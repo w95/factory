@@ -1,6 +1,6 @@
-import { AS_FACTORY, COMMAND_STOP_DEADLINE_MS, UNSTOPPED_COMMAND_STEP, causeKey, checksKey, commandRunKey, type ControlState, JOB_LIMITS, type JobProgress, type JobStep, type MainObservation, mainObservationOf, type RunMemory, STOP_CAUSE, stoppedTurnOutcome } from "@factory/core";
+import { ActorId, AS_FACTORY, COMMAND_STOP_DEADLINE_MS, UNSTOPPED_COMMAND_STEP, causeKey, checksKey, commandRunKey, type ControlState, JOB_LIMITS, type JobProgress, type JobStep, type MainObservation, mainObservationOf, type RunMemory, STOP_CAUSE, stoppedTurnOutcome } from "@factory/core";
 import type { PrReader } from "@factory/github";
-import { dispatchFirstPr, failEffect, finishEffect, recordGaveUp, dispatchTurn, endLostTurn, endPendingTurn, type JobFact, kickWaitingJobs, loadJobProgress, PayloadTooLarge, recordChecksFact, recordCommandFact, recordIntent, recordJobFact, requestTurn, revivePr, reviveTurn } from "@factory/db";
+import { dispatchFirstPr, failEffect, finishEffect, recordGaveUp, dispatchTurn, endLostTurn, endPendingTurn, type JobFact, kickWaitingJobs, loadJobProgress, PayloadTooLarge, recordChecksFact, recordCommandFact, recordIntent, recordJobFact, requestTurn, revivePr, reviveTurn, setRepoSandboxPlan } from "@factory/db";
 import { ZodError } from "zod";
 import type { ControlMessage } from "@factory/driver/host";
 import { classify } from "../failure";
@@ -146,6 +146,11 @@ export async function performJobStep(deps: JobDeps, p: JobProgress, step: Active
       deps.log("reactor started the recipe's checks", { job: p.job.id, sha: step.sha, runId, recorded });
       return reads;
     }
+    case "set_repo_plan": {
+      const result = await setRepoSandboxPlan(deps.db, p.job.repo, step.plan, { requestId: step.requestId, by: ActorId.parse(step.by) });
+      deps.log("reactor saved the repo's sandbox size for an upgrade", { job: p.job.id, repo: p.job.repo, plan: step.plan, request: step.requestId, result });
+      return { ...reads, repoPlans: new Set([...reads.repoPlans, step.requestId]) };
+    }
     case "observe_pr":
       return observe(deps, p, step, reads);
     case "find_pr":
@@ -200,7 +205,7 @@ export async function performJobStep(deps: JobDeps, p: JobProgress, step: Active
       }
       const recorded = await recordJobFact(deps.db, p, step.fact);
       deps.log("reactor recorded a fact", { job: p.job.id, fact: factLog(step.fact), recorded });
-      const settles = step.fact.kind === "job_settled" || step.fact.kind === "human_merge";
+      const settles = step.fact.kind === "job_settled" || step.fact.kind === "human_merge" || step.fact.kind === "kept_stopped";
       if (recorded === "recorded" && settles) await kickWaitingJobs(deps.db, deps.tasks, deps.maxRunning, p.job.id);
       return reads;
     }

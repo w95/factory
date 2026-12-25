@@ -2,7 +2,7 @@
 
 import { type JobActions, jobActions } from "@factory/core";
 import { type RefObject, useLayoutEffect, useRef } from "react";
-import { JobControls, type QuestionPage, MergePanel, PrControls, QuestionCard } from "@/app/(dashboard)/jobs/[id]/controls";
+import { JobControls, type QuestionPage, MergePanel, PrControls, QuestionCard, SandboxQuestionCard } from "@/app/(dashboard)/jobs/[id]/controls";
 import { useMe } from "@/components/me";
 import { actsOf, canInterrupt, driverOfView, isStopping, type JobView, latestTurn, messageRoute, openQuestion } from "../../live/timeline";
 import { DriverBar } from "./driver-bar";
@@ -56,7 +56,9 @@ function FocusPanel({ job, view, focus, can, page }: { job: string; view: JobVie
   switch (focus) {
     case "question": {
       const question = openQuestion(view)!;
-      return <QuestionCard key={question.id} job={job} question={question} answered={view.answers[question.id]} blocked={can.answer !== true && can.answer.no === "held_by" ? can.answer : null} page={page} />;
+      const blocked = can.answer !== true && can.answer.no === "held_by" ? can.answer : null;
+      if (question.sandbox) return <SandboxQuestionCard key={question.id} job={job} question={question} sandbox={question.sandbox} answered={view.answers[question.id]} blocked={blocked} />;
+      return <QuestionCard key={question.id} job={job} question={question} answered={view.answers[question.id]} blocked={blocked} page={page} />;
     }
     case "merge":
       return <MergePanel job={job} view={view} />;

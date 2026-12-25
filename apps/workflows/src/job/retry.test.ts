@@ -1,5 +1,6 @@
-import { actorOf, attemptBranch, AttemptNumber, JOB_LIMITS, RepoFullName, SandboxId, SnapshotId } from "@factory/core";
-import { type Claimed, claimJob, createDatabase, type Database, loadPrHandoff, loadTurnProgress, readStream, recordIntent, recordPrHead, recordPrResult, recordTurnFact, schema, type TurnFact } from "@factory/db";
+import { actorOf, attemptBranch, AttemptNumber, factoryEventId, JOB_LIMITS, type JobId, RepoFullName, SANDBOX_OPTION, SandboxId, sandboxAskMoveId, sandboxKeptStoppedMoveId, sandboxQuestionId, SnapshotId } from "@factory/core";
+import { type Claimed, claimJob, createDatabase, type Database, insertEvents, loadPrHandoff, loadTurnProgress, moveStage, type NewEvent, readStream, recordIntent, recordPrHead, recordPrResult, recordTurnFact, repoStream, schema, type TurnFact } from "@factory/db";
+import { turnEnded } from "@factory/events";
 import { migrate } from "@factory/db/migrate";
 import { prReader, supersededMarker } from "@factory/github";
 import { describeDb, FakeGitHub, freshDatabase, NO_LIMIT, started, type Started, type TestDatabase } from "@factory/testing";
@@ -210,5 +211,115 @@ describeDb("Retry job through the reactor", () => {
     expect(patches(github)).toHaveLength(1);
     expect(await jobRow(c)).toMatchObject({ stage: "queued", attempt: 2 });
     expect((await attempt2(c))[0]?.payload).toMatchObject({ retry: { pr: { closedBy: "factory" } } });
+  });
+});
+
+describeDb("the sandbox question through the reactor", () => {
+  let database: TestDatabase;
+  let pg: Database;
+  const frozenRepo = RepoFullName.parse("acme/frozen");
+  const frozenSandbox = SandboxId.parse("sbx-frozen1");
+  beforeAll(async () => {
+    database = await freshDatabase({ setup: migrate });
+    pg = createDatabase(database.url, 8);
+    await pg.db.insert(schema.repos).values({ fullName: frozenRepo, autonomy: "trial", sandboxPlan: "2c-4g" });
+  });
+  afterAll(async () => {
+    await pg?.end();
+    await database?.drop();
+  });
+
+  const jobRow = async (job: JobId) => (await pg.db.select().from(schema.jobs).where(eq(schema.jobs.id, job)))[0]!;
+  const repoPlan = async () => (await pg.db.select({ plan: schema.repos.sandboxPlan }).from(schema.repos).where(eq(schema.repos.fullName, frozenRepo)))[0]?.plan;
+  const factsOf = async (stream: string, type: string) => (await readStream(pg.db, stream)).filter((e) => e.type === type);
+
+  /** A turn after attempt 1's PR froze its sandbox: the turn ends failed_sandbox with reason frozen and the job waits on the question. */
+  async function frozenWithPr() {
+    const c: Started<Claimed> = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Build the site", repo: frozenRepo, claimedBy: "owner" }, NO_LIMIT).then(started);
+    const facts: TurnFact[] = [
+      { kind: "sandbox_reserved", name: "fx-frozen", recipeHash: null, plan: "2c-4g" },
+      { kind: "sandbox_attached", name: "fx-frozen", sandboxId: frozenSandbox, snapshotId: SnapshotId.parse("snp-frozen1"), credential: "proxy" },
+      { kind: "workspace_prepared", path: "/workspace/frozen", baseSha: "e".repeat(40), mode: "clone" },
+      { kind: "turn_started", runId: "trn-turn", sandboxId: frozenSandbox, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
+    ];
+    for (const fact of facts) expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), fact)).toBe("recorded");
+    const branch = attemptBranch((await jobRow(c.job)).key, 1);
+    const handoff = await loadPrHandoff(pg.db, { job: c.job, attempt: c.attempt, turn: c.turn, requestSeq: null });
+    await recordPrResult(pg.db, handoff, { kind: "opened", number: 1, url: "https://github.com/acme/frozen/pull/1", headSha: HEAD }, "trn-pr-1");
+    // A review's changes turn takes the job back to implementing, and its end is the one recordTurnFact writes for a frozen
+    // sandbox: turn.ended with the reason, and the move to waiting.
+    const moveNow = async (stage: "implementing" | "waiting", eventId: string, before: NewEvent[] = []) => {
+      await Bun.sleep(5);
+      await pg.db.transaction(async (tx) => {
+        await insertEvents(tx, `attempt:${c.job}#1`, before);
+        await moveStage(tx, c.job, { stage, at: new Date(), eventId, branch }, "workflows");
+      });
+    };
+    await moveNow("implementing", factoryEventId("changes", "review", "r1"));
+    await moveNow("waiting", sandboxAskMoveId(c.turn), [{ type: turnEnded, source: "workflows", payload: { turn_id: c.turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: 0.5, reason: "frozen" }, idempotencyKey: `turn-ended:${c.turn}` }]);
+    await Bun.sleep(5);
+    const github = new FakeGitHub();
+    github.seedRepo(frozenRepo, { "README.md": "hi\n" });
+    github.refs.set(`${frozenRepo}#${branch}`, HEAD);
+    github.pulls.push({ repo: frozenRepo, number: 1, head: branch, base: "main", title: "Build the site", body: "", state: "open", merged: null, draft: false, mergeable: true, author: github.bot.name });
+    const starts: string[] = [];
+    const terminated: string[] = [];
+    const deps: JobDeps = {
+      db: pg.db,
+      runId: "trn-advance-frozen",
+      tasks: { start: async (_task, _args, key) => (starts.push(key), { runId: `trn-${starts.length}` }), status: async () => "succeeded", cancel: async () => "canceled" },
+      maxRunning: NO_LIMIT,
+      keptSandboxMs: JOB_LIMITS.keptSandboxMs,
+      llmSettleMs: 0,
+      sandboxes: { terminate: async (id) => void terminated.push(id) },
+      deliverControl: async () => {},
+      stopCommand: async () => {},
+      followTurn: async () => {},
+      publicUrl: async () => null,
+      prReader: async () => prReader({ appId: github.appId, privateKey: github.privateKey }, github.fetch),
+      links: sourceLinks(pg.db, { github: async () => prReader({ appId: github.appId, privateKey: github.privateKey }, github.fetch), linear: async () => null }),
+      crash: noJobCrash,
+      clock: () => new Date(),
+      sleep: async () => {},
+      log: () => {},
+    };
+    return { c, github, deps, starts, terminated, question: sandboxQuestionId(c.turn) };
+  }
+
+  test("the frozen sandbox is released while the job waits, and an upgrade saves the repo's size, supersedes the PR and starts attempt 2 on it", async () => {
+    const { c, github, deps, starts, terminated, question } = await frozenWithPr();
+    expect(await advanceJob(deps, { job: c.job })).toMatchObject({ waiting: "pr" });
+    expect(terminated, "the frozen sandbox goes before anyone answers").toEqual([frozenSandbox]);
+    expect(await factsOf(`job:${c.job}`, "sandbox.released")).toHaveLength(1);
+    expect(await jobRow(c.job)).toMatchObject({ stage: "waiting", question: { id: question, sandbox: { cause: "frozen", plan: "2c-4g" } } });
+
+    const requestId = randomUUID();
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: SANDBOX_OPTION.upgrade, text: "", requestId })).toMatchObject({ ok: true });
+    await advanceJob(deps, { job: c.job });
+    expect(await repoPlan(), "no size picked: the next one up").toBe("4c-8g");
+    expect((await factsOf(repoStream(frozenRepo), "repo.policy_changed")).map((e) => [e.source, e.payload])).toEqual([["workflows", { by: OWNER.actor, request_id: requestId, changes: { sandbox_plan: { from: "2c-4g", to: "4c-8g" } } }]]);
+    expect(github.pulls[0]?.state, "the upgrade supersedes the open PR as a retry does").toBe("closed");
+    expect(github.comments.filter((cm) => cm.body.includes(supersededMarker(c.job)))).toMatchObject([{ body: expect.stringContaining("Superseded by attempt 2") }]);
+    expect(await jobRow(c.job)).toMatchObject({ stage: "queued", attempt: 2, retry: null, question: null });
+    const [opened, requested] = await readStream(pg.db, `attempt:${c.job}#2`);
+    expect(opened?.payload).toMatchObject({ retry: { of: 1, request_id: requestId, failure: { cause: "sandbox", outcome: "failed_sandbox" }, pr: { number: 1, closedBy: "factory" }, upgrade: { from: "2c-4g", to: "4c-8g" } } });
+    expect((requested?.payload as { prompt: string }).prompt).toContain("A person moved this job to a larger sandbox: 4 CPU and 8 GB of memory.");
+    expect(starts.filter((key) => key.startsWith("runTurn:")), "attempt 2's turn is dispatched").toHaveLength(1);
+
+    await advanceJob(deps, { job: c.job });
+    expect(terminated, "nothing terminates the old sandbox again").toEqual([frozenSandbox]);
+    expect(await factsOf(repoStream(frozenRepo), "repo.policy_changed"), "a repeated run writes the repo's size once").toHaveLength(1);
+    expect(github.calls.filter((call) => call.method === "PATCH" && /\/pulls\/\d+$/.test(call.path))).toHaveLength(1);
+  });
+
+  test("Keep stopped fails the job with cause sandbox and leaves the repo's size alone", async () => {
+    await pg.db.update(schema.repos).set({ sandboxPlan: "2c-4g" }).where(eq(schema.repos.fullName, frozenRepo));
+    const { c, deps, terminated, question } = await frozenWithPr();
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: SANDBOX_OPTION.keepStopped, text: "", requestId: randomUUID() })).toMatchObject({ ok: true });
+    await advanceJob(deps, { job: c.job });
+    expect(await jobRow(c.job)).toMatchObject({ stage: "failed", attempt: 1, stageEventId: sandboxKeptStoppedMoveId(question), question: null });
+    expect(terminated).toEqual([frozenSandbox]);
+    expect(await repoPlan()).toBe("2c-4g");
+    expect(await readStream(pg.db, `attempt:${c.job}#2`)).toEqual([]);
   });
 });

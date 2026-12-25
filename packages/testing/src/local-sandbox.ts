@@ -1,11 +1,15 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 type ExecEvent = { type: "output"; stream: "stdout" | "stderr"; data: string } | { type: "exit"; exit_code: number };
 
 const notFound = (what: string) => Object.assign(new Error(`${what} not found`), { statusCode: 404 });
+const unanswered = (sandboxId: string) => Object.assign(new Error(`sandbox ${sandboxId} stopped answering`), { code: "ETIMEDOUT" });
+
+/** Touch this file under a shared root and the next follow exec of any sandbox freezes that sandbox. */
+export const FREEZE_NEXT_FOLLOW_FILE = "freeze-next-follow";
 const LOCAL_GROUP = "sbg-local000000000000000";
 
 /** util-linux `flock <fd>`, which the base image has and macOS lacks: a lock on an inherited descriptor outlives this process. */
@@ -83,6 +87,7 @@ export class LocalSandboxApi {
   private readonly children = new Set<ChildProcess>();
   private readonly entries: string | null;
   private failExec = 0;
+  private readonly frozen = new Set<string>();
 
   constructor(
     private readonly baseEnv: Record<string, string> = {},
@@ -121,6 +126,42 @@ export class LocalSandboxApi {
     this.failExec += n;
   }
 
+  /**
+   * From now on every exec, upload and download in the sandbox fails at once, as from a sandbox that stopped answering,
+   * until it is terminated. Under a shared root the next process sees it too.
+   */
+  freeze(sandboxId: string): void {
+    this.frozen.add(sandboxId);
+    if (this.entries) writeFileSync(`${this.entries}/${sandboxId}.frozen`, "");
+  }
+
+  /** The next follow exec freezes its sandbox, once the turn's driver has started there. */
+  freezeOnNextFollow(): void {
+    writeFileSync(`${this.root}/${FREEZE_NEXT_FOLLOW_FILE}`, "");
+  }
+
+  private isFrozen(sandboxId: string): boolean {
+    return this.frozen.has(sandboxId) || (this.entries !== null && existsSync(`${this.entries}/${sandboxId}.frozen`));
+  }
+
+  /** The rename claims the arming, so of two processes that follow at once only one freezes its sandbox. */
+  private takeFreezeArm(): boolean {
+    const claimed = `${this.root}/.${FREEZE_NEXT_FOLLOW_FILE}.${process.pid}.${randomBytes(4).toString("hex")}`;
+    try {
+      renameSync(`${this.root}/${FREEZE_NEXT_FOLLOW_FILE}`, claimed);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+    rmSync(claimed, { force: true });
+    return true;
+  }
+
+  private failIfFrozen(sandboxId: string, command?: string): void {
+    if (command?.includes(" 'follow' ") && existsSync(`${this.root}/${FREEZE_NEXT_FOLLOW_FILE}`) && this.takeFreezeArm()) this.freeze(sandboxId);
+    if (this.isFrozen(sandboxId)) throw unanswered(sandboxId);
+  }
+
   async create(input: { name?: string; env?: Record<string, string>; plan?: string }) {
     const id = `sbx-${randomBytes(10).toString("hex")}`;
     this.plans.set(id, input.plan ?? null);
@@ -148,6 +189,7 @@ export class LocalSandboxApi {
     const env = this.env.get(sandboxId);
     if (!env) throw notFound(`sandbox ${sandboxId}`);
     this.execs.push(command);
+    this.failIfFrozen(sandboxId, command);
     if (this.failExec > 0) {
       this.failExec--;
       throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
@@ -161,6 +203,7 @@ export class LocalSandboxApi {
   async upload(sandboxId: string, path: string, data: string | Uint8Array) {
     this.load();
     if (!this.env.has(sandboxId)) throw notFound(`sandbox ${sandboxId}`);
+    this.failIfFrozen(sandboxId);
     this.uploads.push(path);
     writeFileSync(path, data);
   }
@@ -168,6 +211,7 @@ export class LocalSandboxApi {
   async download(sandboxId: string, path: string) {
     this.load();
     if (!this.env.has(sandboxId)) throw notFound(`sandbox ${sandboxId}`);
+    this.failIfFrozen(sandboxId);
     try {
       const data = readFileSync(path);
       return { data: new Uint8Array(data), size: data.byteLength };
@@ -179,7 +223,11 @@ export class LocalSandboxApi {
   async terminate(sandboxId: string) {
     this.env.delete(sandboxId);
     this.names.delete(sandboxId);
-    if (this.entries) rmSync(`${this.entries}/${sandboxId}.json`, { force: true });
+    this.frozen.delete(sandboxId);
+    if (this.entries) {
+      rmSync(`${this.entries}/${sandboxId}.json`, { force: true });
+      rmSync(`${this.entries}/${sandboxId}.frozen`, { force: true });
+    }
   }
 
   async listGroups() {

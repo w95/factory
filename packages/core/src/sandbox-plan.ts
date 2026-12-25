@@ -24,3 +24,14 @@ export function sandboxPlanLabel(plan: SandboxPlan): string {
 
 /** A repo's own size wins; a repo without one runs on the factory default. */
 export const sandboxPlanFor = (repoPlan: SandboxPlan | null, workspace: { sandboxPlan: SandboxPlan }): SandboxPlan => repoPlan ?? workspace.sandboxPlan;
+
+/** The size Render gives a sandbox created without a plan, which every attempt reserved before plans ran on. */
+export const RENDER_DEFAULT_SANDBOX_PLAN: SandboxPlan = "1c-2g";
+
+/** Every plan above `plan` on the ladder, smallest first. Null is an attempt reserved before plans, on Render's default. */
+export const largerSandboxPlans = (plan: SandboxPlan | null): SandboxPlan[] => SANDBOX_PLANS.slice(SANDBOX_PLANS.indexOf(plan ?? RENDER_DEFAULT_SANDBOX_PLAN) + 1);
+
+/** The next size up, or null on the largest plan. */
+export const nextSandboxPlan = (plan: SandboxPlan | null): SandboxPlan | null => largerSandboxPlans(plan)[0] ?? null;
+
+export const isLargerSandboxPlan = (current: SandboxPlan | null, candidate: SandboxPlan): boolean => largerSandboxPlans(current).includes(candidate);

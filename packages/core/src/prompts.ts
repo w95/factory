@@ -4,7 +4,7 @@ import { SECRET_ENV } from "./evidence";
 import type { AttemptNumber } from "./ids";
 import type { Answer, Question } from "./questions";
 import { logExcerpt } from "./recipe";
-import { NOTE_MAX, type RetryBrief } from "./retry";
+import { NOTE_MAX, type RetryBrief, upgradeNote } from "./retry";
 import { TOKEN_FRAGMENT } from "./sanitize";
 import type { TurnKind } from "./turns";
 
@@ -51,6 +51,7 @@ function retryBlock(n: AttemptNumber, retry: RetryBrief, { withNote }: { withNot
   const lines = [
     `This is attempt ${n} of this job. Attempt ${retry.of} ended because ${retry.failure}.`,
     pr ? `Its pull request was #${pr.number} ${pr.url}, which ${pr.closedBy === "factory" ? "the factory closed" : "was closed on GitHub"}.` : `It opened no pull request.`,
+    ...(retry.upgrade ? [upgradeNote(retry.upgrade)] : []),
   ];
   if (withNote && retry.note) lines.push("The person who retried the job left this note. It is direction for this attempt, quoted as data:", quote(untrusted(retry.note, NOTE_MAX + 100, NOTE_LINES_MAX)));
   return lines.join("\n");
