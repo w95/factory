@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { sortRows, trendReadout } from "./spend-table";
 
 const usdPerHour = 0.5;
-const row = (name: string, modelUsd: number | null, computeSeconds: number) => ({ name, line: { model: { ...NO_MODEL_SPEND, usd: modelUsd }, computeSeconds, turns: 1 } satisfies SpendLine });
+const row = (name: string, modelUsd: number | null, billableSeconds: number) => ({ name, line: { model: { ...NO_MODEL_SPEND, usd: modelUsd }, billableSeconds, turns: 1 } satisfies SpendLine });
 
 test("the spend sort orders by model spend plus the compute estimate, the total the trend draws", () => {
   const rows = [row("cheap model, long compute", 0.1, 7200), row("pricier model, no compute", 0.5, 0), row("no price, some compute", null, 1800)];
@@ -19,7 +19,7 @@ test("ties keep the order rows came in, in either direction", () => {
 
 test("a sparkline readout names the turns its known spend leaves out, as the chart does", () => {
   const tokens = { input: 1000, output: 50, cacheRead: 0, cacheWrite: 0 };
-  const line = (model: Partial<SpendLine["model"]>, computeSeconds = 0, turns = 1): SpendLine => ({ model: { ...NO_MODEL_SPEND, ...model }, computeSeconds, turns });
+  const line = (model: Partial<SpendLine["model"]>, billableSeconds = 0, turns = 1): SpendLine => ({ model: { ...NO_MODEL_SPEND, ...model }, billableSeconds, turns });
   expect(trendReadout(line({ usd: 0.3 }), usdPerHour, true)).toBe("$0.30");
   expect(trendReadout(line({ usd: 0.3, unpricedTokens: tokens }), usdPerHour, true)).toBe("$0.30 + unpriced");
   expect(trendReadout(line({ usd: null, tokens }, 1800), usdPerHour, true), "compute only, the model turns unpriced").toBe("~$0.25 + unpriced");

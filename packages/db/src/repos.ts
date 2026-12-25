@@ -1,10 +1,11 @@
-import { type ActorId, type JobId, type RepoFullName, RepoPolicy, repoPolicyChanges } from "@factory/core";
+import { type ActorId, type JobId, type RepoFullName, RepoPolicy, repoPolicyChanges, type SandboxPlan, sandboxPlanFor } from "@factory/core";
 import { type EventSpec, repoAdded, repoEnabledChanged, repoPolicyChanged } from "@factory/events";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { z } from "zod";
 import type { Db, Queryable, Tx } from "./pool";
 import { streamHead } from "./read";
 import { events, jobs, repos } from "./schema";
+import { loadSettings } from "./settings";
 import { insertEvents, withRetries } from "./store";
 import { repoStream } from "./streams";
 
@@ -14,7 +15,7 @@ export interface RepoRow {
   policy: RepoPolicy;
 }
 
-const POLICY = { autonomy: repos.autonomy, maxRunning: repos.maxRunning, defaultHarness: repos.defaultHarness, defaultModel: repos.defaultModel, requireBugbot: repos.requireBugbot };
+const POLICY = { autonomy: repos.autonomy, maxRunning: repos.maxRunning, defaultHarness: repos.defaultHarness, defaultModel: repos.defaultModel, requireBugbot: repos.requireBugbot, sandboxPlan: repos.sandboxPlan };
 
 const rowOf = ({ fullName, enabled, ...policy }: { fullName: RepoFullName; enabled: boolean } & RepoPolicy): RepoRow => ({ fullName, enabled, policy });
 
@@ -41,6 +42,12 @@ export async function enabledRepo(db: Queryable, name: RepoFullName): Promise<Re
     .from(repos)
     .where(and(eq(repos.fullName, name), eq(repos.enabled, true)));
   return row ? rowOf(row) : null;
+}
+
+/** The size a sandbox for this repo starts at now. A repo that was removed runs on the factory default. */
+export async function repoSandboxPlan(db: Queryable, name: RepoFullName): Promise<SandboxPlan> {
+  const [row] = await db.select({ sandboxPlan: repos.sandboxPlan }).from(repos).where(eq(repos.fullName, name));
+  return sandboxPlanFor(row?.sandboxPlan ?? null, await loadSettings(db));
 }
 
 export async function isEnabledRepo(db: Queryable, name: RepoFullName): Promise<boolean> {

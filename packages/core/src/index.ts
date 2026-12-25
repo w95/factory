@@ -28,6 +28,7 @@ export * from "./reactor-failure";
 export * from "./reconcile-gate";
 export * from "./recipe";
 export * from "./repo-policy";
+export * from "./sandbox-plan";
 export * from "./retention";
 export * from "./retry";
 export * from "./sanitize";

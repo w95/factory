@@ -27,7 +27,7 @@ async function signIn(who: string, out: string, invite: string): Promise<{ ok: b
 type ActionPost = { action: string; contentType: string; body: string };
 
 /** Starts from a fresh /repos, so no earlier save's message is read as this one's. Returns the status and the action post the page sent. */
-async function save(owner: Dashboard, values: { autonomy?: string; maxRunning?: string; harness?: string; model?: string; bugbot?: boolean }): Promise<{ outcome: string; post: ActionPost | null }> {
+async function save(owner: Dashboard, values: { autonomy?: string; maxRunning?: string; harness?: string; model?: string; bugbot?: boolean; sandbox?: string }): Promise<{ outcome: string; post: ActionPost | null }> {
   const { page } = owner;
   await page.goto(reposPath(repo));
   const form = page.locator(POLICY_FORM);
@@ -36,6 +36,7 @@ async function save(owner: Dashboard, values: { autonomy?: string; maxRunning?: 
   if (values.harness !== undefined) await form.getByRole("combobox", { name: "Default harness" }).selectOption(values.harness);
   if (values.model !== undefined) await form.getByRole("combobox", { name: "Default model" }).selectOption(values.model);
   if (values.bugbot !== undefined) await form.getByRole("checkbox", { name: "Require Bugbot review" }).setChecked(values.bugbot);
+  if (values.sandbox !== undefined) await form.getByRole("combobox", { name: "Sandbox size" }).selectOption(values.sandbox);
   let post: ActionPost | null = null;
   const listen = (request: { method(): string; headers(): Record<string, string>; postData(): string | null }) => {
     const action = request.headers()["next-action"];
@@ -179,6 +180,16 @@ try {
   member.note({ replay: "member", status: refused.status() });
   expect((await policyRow()).startsWith("off|"), "the action refuses the member and leaves the row as it was", { status: refused.status(), row: await policyRow() });
   expect((await policyFacts()) === factsBeforeMember, "the member's post appends nothing");
+
+  const sized = await save(owner, { sandbox: "8c-16g" });
+  const repoPlan = () => rows(`select coalesce(sandbox_plan, '-') from repos where full_name = '${repo}'`);
+  expect(sized.outcome === "Saved." && (await repoPlan()) === "8c-16g", "a sandbox size saves on the repo's row", { outcome: sized.outcome, plan: await repoPlan() });
+  const sizeFact = await rows(`select payload->'changes' from events where stream = 'repo:${repo}' and type = 'repo.policy_changed' order by seq desc limit 1`);
+  expect(Bun.deepEquals(JSON.parse(sizeFact), { sandbox_plan: { from: null, to: "8c-16g" } }), "repo.policy_changed names only sandbox_plan", { fact: sizeFact });
+  expect((await page.locator(POLICY_FORM).getByRole("combobox", { name: "Sandbox size" }).inputValue()) === "8c-16g", "after the save the form shows the saved size");
+  await owner.capture("06-sandbox-size-saved", POLICY_FORM);
+  const unsized = await save(owner, { sandbox: "" });
+  expect(unsized.outcome === "Saved." && (await repoPlan()) === "-", "Workspace default clears the repo's own size", { plan: await repoPlan() });
 
   const reset = await save(owner, { autonomy: "auto", maxRunning: "", harness: "", bugbot: false });
   expect(reset.outcome === "Saved." && (await policyRow()) === "auto|-|-|-|false", "the check puts the defaults back", { row: await policyRow() });

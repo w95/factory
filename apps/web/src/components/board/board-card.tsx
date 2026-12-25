@@ -1,6 +1,6 @@
 "use client";
 
-import { awakeSeconds, type BoardCard as Card, harnessLine, jobPath } from "@factory/core";
+import { type BoardCard as Card, computeUse, harnessLine, jobPath } from "@factory/core";
 import { GitPullRequestIcon, ListChecksIcon } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
@@ -128,7 +128,7 @@ export function BoardCard({ ref, card, now, movedAt, nav }: { ref?: Ref<HTMLLIEl
           </a>
         ) : null}
         <span className="ms-auto min-w-0 truncate font-mono text-[11px] text-faint-foreground">
-          <Spend model={card.spend.model} computeSeconds={awakeSeconds(card.spend.awake, now)} suffix={card.attempt > 1 && card.spend.model.usd !== null ? " total" : undefined} />
+          <Spend model={card.spend.model} compute={computeUse(card.spend.awake, now)} suffix={card.attempt > 1 && card.spend.model.usd !== null ? " total" : undefined} />
         </span>
         <span className="shrink-0 tabular-nums" title="Time in this stage">
           {formatAge(now - card.stageAt.getTime())}

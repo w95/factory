@@ -188,6 +188,18 @@ describeDb("turn storage on Postgres", () => {
       ]);
     });
 
+    test("the reserved sandbox pins its size: a second reservation with another size is not recorded, and one from before sizes reads as none", async () => {
+      const sized = await claim();
+      const record = async (turn: TurnId, fact: TurnFact) => recordTurnFact(pg.db, await loadTurnProgress(pg.db, turn), fact);
+      expect(await record(sized.turn, { kind: "sandbox_reserved", name: "fx-sized", recipeHash: null, plan: "4c-8g" })).toBe("recorded");
+      expect(await record(sized.turn, { kind: "sandbox_reserved", name: "fx-sized", recipeHash: null, plan: "16c-32g" })).toBe("already");
+      expect((await loadTurnProgress(pg.db, sized.turn)).sandbox).toEqual({ state: "reserved", name: "fx-sized", plan: "4c-8g" });
+
+      const legacy = await claim();
+      expect(await record(legacy.turn, { kind: "sandbox_reserved", name: "fx-legacy", recipeHash: null })).toBe("recorded");
+      expect((await loadTurnProgress(pg.db, legacy.turn)).sandbox).toEqual({ state: "reserved", name: "fx-legacy", plan: null });
+    });
+
     test("the reserved sandbox pins the recipe, its setup result is folded once, and a failed setup fails the job with its step on the board", async () => {
       const c = await claim();
       const recipe = RecipeHash.parse("b".repeat(64));
@@ -218,7 +230,7 @@ describeDb("turn storage on Postgres", () => {
       const stale = await loadTurnProgress(pg.db, c.turn);
       expect(await recordTurnFact(pg.db, stale, facts[0]!)).toBe("recorded");
       expect(await recordTurnFact(pg.db, stale, facts[1]!)).toBe("conflict");
-      expect((await loadTurnProgress(pg.db, c.turn)).sandbox).toEqual({ state: "reserved", name: "fx-x" });
+      expect((await loadTurnProgress(pg.db, c.turn)).sandbox).toEqual({ state: "reserved", name: "fx-x", plan: null });
     });
   });
 

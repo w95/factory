@@ -498,6 +498,20 @@
       "when": 1798184200783,
       "tag": "0070_job_mcp_servers",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1798207574870,
+      "tag": "0071_sandbox_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1798207575393,
+      "tag": "0072_clock_reads_reserved",
+      "breakpoints": true
     }
   ]
 }

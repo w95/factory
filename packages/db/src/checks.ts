@@ -1,4 +1,4 @@
-import { AttemptNumber, type EvidenceCheck, JobId, type RecipeHash, RepoFullName, SWEEP, type SandboxOwner } from "@factory/core";
+import { AttemptNumber, type EvidenceCheck, JobId, type RecipeHash, RepoFullName, SWEEP, type SandboxOwner, type SandboxPlan } from "@factory/core";
 import { checksFinished, checksStarted, sandboxReserved } from "@factory/events";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { checksSandboxNameOf } from "./jobs";
@@ -55,6 +55,8 @@ export interface ChecksTarget {
   key: string;
   /** The recipe sandbox.reserved pinned for the attempt; null when the repo had none. */
   recipe: RecipeHash | null;
+  /** The size sandbox.reserved pinned for the attempt, so the checks run in as much memory as the job had. Null before plans. */
+  plan: SandboxPlan | null;
   finished: boolean;
 }
 
@@ -62,12 +64,17 @@ export async function loadChecksTarget(db: Queryable, ref: ChecksRef): Promise<C
   const [job] = await db.select({ key: jobs.key, repo: jobs.repo }).from(jobs).where(eq(jobs.id, ref.job));
   if (!job) throw new Error(`job ${ref.job} was never claimed`);
   let recipe: RecipeHash | null = null;
+  let plan: SandboxPlan | null = null;
   let finished = false;
   for (const fact of await readStream(db, attemptStream(ref.job, ref.attempt), 0, 10_000)) {
-    if (fact.type === sandboxReserved.type) recipe = sandboxReserved.payload.parse(fact.payload).recipe_hash ?? null;
+    if (fact.type === sandboxReserved.type) {
+      const reserved = sandboxReserved.payload.parse(fact.payload);
+      recipe = reserved.recipe_hash ?? null;
+      plan = reserved.plan ?? null;
+    }
     else if (fact.type === checksFinished.type) finished ||= checksFinished.payload.parse(fact.payload).sha === ref.sha;
   }
-  return { repo: RepoFullName.parse(job.repo), key: job.key, recipe, finished };
+  return { repo: RepoFullName.parse(job.repo), key: job.key, recipe, plan, finished };
 }
 
 /** Owners of checks sandboxes started in the window a run can still use one; an older sandbox is swept by its age. */

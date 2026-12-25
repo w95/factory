@@ -17,14 +17,14 @@ export interface SpendPoint {
   start: number;
   modelUsd: number | null;
   missing: Missing;
-  computeSeconds: number;
+  billableSeconds: number;
   turns: number;
 }
 
-export const spendPointOf = (start: number, { model, computeSeconds, turns }: SpendLine): SpendPoint => ({
+export const spendPointOf = (start: number, { model, billableSeconds, turns }: SpendLine): SpendPoint => ({
   start,
   modelUsd: model.usd,
   missing: missingOf(model),
-  computeSeconds,
+  billableSeconds,
   turns,
 });

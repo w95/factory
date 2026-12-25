@@ -1,4 +1,4 @@
-import { computeUsd, type CredentialSource, type FailureCause, formatRate, knownSpendUsd, type ModelSpend, type SpendLine, SCREENSHOT_LIMITS, type Stage, type ScreenshotRejection, totalTokens, type TurnMetering, type TurnOutcome, type TurnState, type TurnTokens } from "@factory/core";
+import { type ComputeUse, computeUsd, type CredentialSource, type FailureCause, formatRate, knownSpendUsd, type ModelSpend, type SpendLine, SCREENSHOT_LIMITS, type Stage, type ScreenshotRejection, totalTokens, type TurnMetering, type TurnOutcome, type TurnState, type TurnTokens } from "@factory/core";
 
 const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -77,11 +77,11 @@ export function modelSpendText(spend: ModelSpend, empty = "No cost yet"): SpendT
 
 export const CREDENTIAL_TEXT: Record<CredentialSource, string> = { subscription: "Subscription", api_key: "API key", proxy: "Server key" };
 
-export const computePrice = (seconds: number, usdPerHour: number): string => estimateUsd(computeUsd(seconds, usdPerHour));
+export const computePrice = (billableSeconds: number, usdPerHour: number): string => estimateUsd(computeUsd(billableSeconds, usdPerHour));
 
 /** The known spend of a line: its priced model spend plus the compute estimate, marked `~` when the estimate is in it. With nothing priced and no compute, what `missingLabel` calls the turns. */
 export function spendText(line: SpendLine, usdPerHour: number): string {
-  const compute = computeUsd(line.computeSeconds, usdPerHour);
+  const compute = computeUsd(line.billableSeconds, usdPerHour);
   if (line.model.usd === null && compute === 0) return missingLabel(missingOf(line.model)) ?? formatUsd(0);
   const usd = knownSpendUsd(line, usdPerHour);
   return compute === 0 ? formatUsd(usd) : estimateUsd(usd);
@@ -94,10 +94,16 @@ export function unpricedText(model: ModelSpend): string | null {
   return parts.length > 0 ? parts.join(", ") : null;
 }
 
-export function computeText(seconds: number, usdPerHour: number): SpendText {
+const IDLE_TAIL_NOTE = "No suspend is recorded, so each piece of work counts until 15 minutes after it ends.";
+
+export const computeRateTitle = (usdPerHour: number): string =>
+  `Up to ${formatRate(usdPerHour)} while a 1 CPU / 2 GB sandbox is awake, the compute rate on the Settings page. A larger sandbox costs as many times more as its list price. ${IDLE_TAIL_NOTE}`;
+
+export function computeText({ seconds, billableSeconds }: ComputeUse, usdPerHour: number): SpendText {
+  const awakeRate = seconds > 0 ? (usdPerHour * billableSeconds) / seconds : usdPerHour;
   return {
-    text: `${computePrice(seconds, usdPerHour)} compute`,
-    title: `Estimate: the sandbox was awake about ${formatDuration(seconds * 1000)}, at up to ${formatRate(usdPerHour)}. No suspend is recorded, so each piece of work counts until 15 minutes after it ends.`,
+    text: `${computePrice(billableSeconds, usdPerHour)} compute`,
+    title: `Estimate: the sandbox was awake about ${formatDuration(seconds * 1000)}, at up to ${formatRate(awakeRate)} for its size. ${IDLE_TAIL_NOTE}`,
   };
 }
 

@@ -1,4 +1,4 @@
-import { awakeSeconds } from "@factory/core";
+import { computeUse } from "@factory/core";
 import type { PrunedJob } from "@factory/db";
 import { STAGE_META } from "@/components/board/stage-meta";
 import { LocalTime } from "@/components/local-time";
@@ -14,7 +14,7 @@ export function PrunedJobSummary({ job }: { job: PrunedJob }) {
     ["Ended", <>{STAGE_META[job.stage].label} on {day(job.finishedAt)}, after {job.attempts === 1 ? "1 attempt" : `${job.attempts} attempts`}</>],
     ["PR", job.pr ? <a href={job.pr.url} className="underline underline-offset-2">#{job.pr.number}</a> : "None"],
     ["Turns", String(job.turns)],
-    ["Spend", <Spend model={job.spend.model} computeSeconds={awakeSeconds(job.spend.awake, job.prunedAt.getTime())} empty="No cost" />],
+    ["Spend", <Spend model={job.spend.model} compute={computeUse(job.spend.awake, job.prunedAt.getTime())} empty="No cost" />],
   ];
   return (
     <Card className="rounded-xl before:rounded-[calc(var(--radius-xl)-1px)]">

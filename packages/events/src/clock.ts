@@ -1,8 +1,9 @@
 import type { ClockFact } from "@factory/core";
 import { z } from "zod";
-import { checksFinished, checksStarted, commandEnded, commandStarted, sandboxAttached, sandboxReleased, turnEnded, turnStarted } from "./factory";
+import { checksFinished, checksStarted, commandEnded, commandStarted, sandboxAttached, sandboxReleased, sandboxReserved, turnEnded, turnStarted } from "./factory";
 
 const CLOCK_PAYLOADS = {
+  [sandboxReserved.type]: z.object({ plan: sandboxReserved.payload.shape.plan }),
   [sandboxAttached.type]: z.object({}),
   [turnStarted.type]: z.object({ turn_id: turnStarted.payload.shape.turn_id }),
   [turnEnded.type]: z.object({ turn_id: turnEnded.payload.shape.turn_id }),
@@ -35,6 +36,8 @@ export function clockFactsOf(event: ClockEvent, at: number, streamAttempt: numbe
 
 function factsOf(event: ClockEvent, at: number): ClockFact[] {
   switch (event.type) {
+    case sandboxReserved.type:
+      return event.payload.plan ? [{ kind: "sized", plan: event.payload.plan }] : [];
     case sandboxAttached.type:
       return [
         { kind: "began", key: `attached:${at}`, at, sandbox: "job" },

@@ -137,8 +137,8 @@ describeDb("the jobs list and the spend summary", () => {
       const summary = await spendSummary(pg.db, { from: new Date(startedAt.getTime() - HOUR), to: now }, now);
       expect(summary.total.turns, "a turn that never started is not a turn of the period").toBe(3);
       expect(summary.total.model).toEqual({ usd: 0.3, tokens: { input: 3000, output: 150, cacheRead: 0, cacheWrite: 0 }, unpricedTokens: { input: 2000, output: 100, cacheRead: 0, cacheWrite: 0 }, unmeteredTurns: 1 });
-      expect(summary.total.computeSeconds).toBeGreaterThanOrEqual(3 * 900);
-      expect(summary.total.computeSeconds).toBeLessThan(3 * 960);
+      expect(summary.total.billableSeconds).toBeGreaterThanOrEqual(3 * 900);
+      expect(summary.total.billableSeconds).toBeLessThan(3 * 960);
       expect(summary.byHarness.map((g) => [g.harness, g.line.turns])).toEqual([
         ["claude", 1],
         ["codex", 1],
@@ -160,21 +160,21 @@ describeDb("the jobs list and the spend summary", () => {
       const now = new Date(Date.now() + 10 * 60_000);
       const summary = await spendSummary(pg.db, { from: new Date(startedAt.getTime() - HOUR), to: now }, now);
       const { rows } = await listJobs(pg.db, { filter: NO_JOB_FILTER, after: null, limit: 50 });
-      expect(summary.total.computeSeconds).toBe(rows.reduce((total, row) => total + awakeSeconds(row.spend.awake, now.getTime()), 0));
+      expect(summary.total.billableSeconds).toBe(rows.reduce((total, row) => total + awakeSeconds(row.spend.awake, now.getTime()), 0));
     });
 
     test("a period after the idle tail holds no compute, and one before the turns holds nothing", async () => {
       const later = new Date(Date.now() + 2 * HOUR);
       const after = await spendSummary(pg.db, { from: new Date(Date.now() + HOUR), to: later }, later);
-      expect(after.total).toEqual({ model: { usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 0 }, computeSeconds: 0, turns: 0 });
+      expect(after.total).toEqual({ model: { usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 0 }, billableSeconds: 0, turns: 0 });
       const before = await spendSummary(pg.db, { from: new Date(startedAt.getTime() - 2 * HOUR), to: new Date(startedAt.getTime() - HOUR) });
-      expect(before).toMatchObject({ total: { turns: 0, computeSeconds: 0 }, byHarness: [], byModel: [], byRepo: [] });
+      expect(before).toMatchObject({ total: { turns: 0, billableSeconds: 0 }, byHarness: [], byModel: [], byRepo: [] });
     });
 
     test("a period that ends now cuts the idle tail at now", async () => {
       const now = new Date();
       const summary = await spendSummary(pg.db, { from: new Date(startedAt.getTime() - HOUR), to: new Date(now.getTime() + HOUR) }, now);
-      expect(summary.total.computeSeconds).toBeLessThan(3 * 60);
+      expect(summary.total.billableSeconds).toBeLessThan(3 * 60);
     });
   });
 });
@@ -349,7 +349,7 @@ describeDb("the spend summary over many jobs", () => {
   test("more jobs than Postgres binds in one statement sum without a list of them", async () => {
     await seed("dashboard:many-", 70_000, 60 * MIN, 70 * MIN);
     const summary = await spendSummary(pg.db, { from, to }, to);
-    expect(summary.total.computeSeconds, "ten minutes of turn and the idle tail, for every job").toBe(70_000 * 25 * 60);
+    expect(summary.total.billableSeconds, "ten minutes of turn and the idle tail, for every job").toBe(70_000 * 25 * 60);
   }, 60_000);
 
   test("a span that began before the period and ended after it counts the whole period, and work far outside counts nothing", async () => {
@@ -359,8 +359,22 @@ describeDb("the spend summary over many jobs", () => {
     await seed("dashboard:before-", 1, -3 * 60 * MIN, -2 * 60 * MIN);
     await seed("dashboard:after-", 1, 25 * 60 * MIN, 26 * 60 * MIN);
     const summary = await spendSummary(pg.db, { from, to }, new Date(to.getTime() + 30 * 24 * 60 * MIN));
-    expect(summary.total.computeSeconds).toBe(24 * 60 * 60);
+    expect(summary.total.billableSeconds).toBe(24 * 60 * 60);
     expect(summary.byRepo).toHaveLength(1);
+  });
+
+  test("an attempt bills on the plan it was reserved on, even when the reservation is far older than the period", async () => {
+    await pg.db.execute(sql`delete from events`);
+    await pg.db.execute(sql`delete from jobs`);
+    await pg.db.execute(sql`insert into events (stream, stream_version, job, type, version, source, payload, created_at)
+      values ('attempt:dashboard:sized-1#1', 0, 'dashboard:sized-1', 'sandbox.reserved', 1, 'test', '{"name":"fx-sized","plan":"4c-8g"}'::jsonb, ${at(-30 * 24 * 60 * MIN)}::timestamptz)`);
+    await seed("dashboard:sized-", 1, 60 * MIN, 70 * MIN);
+    await seed("dashboard:unsized-", 1, 60 * MIN, 70 * MIN);
+    const summary = await spendSummary(pg.db, { from, to }, to);
+    expect(summary.total.billableSeconds, "25 minutes awake each: four times over on 4 CPU / 8 GB, once on an attempt with no plan").toBe(4 * 25 * 60 + 25 * 60);
+    expect(summary.series.points.reduce((seconds, p) => seconds + p.line.billableSeconds, 0)).toBe(5 * 25 * 60);
+    const [sized] = await listJobs(pg.db, { filter: NO_JOB_FILTER, after: null, limit: 50 }).then(({ rows }) => rows.filter((row) => row.id === "dashboard:sized-1"));
+    expect(sized?.spend.awake.map((w) => w.plan)).toEqual(["4c-8g"]);
   });
 });
 

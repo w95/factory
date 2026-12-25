@@ -1,4 +1,4 @@
-import { actorOf, DEFAULT_REPO_POLICY, RepoFullName, type RepoPolicy } from "@factory/core";
+import { actorOf, DEFAULT_REPO_POLICY, DEFAULT_SETTINGS, RepoFullName, type RepoPolicy } from "@factory/core";
 import { describeDb, freshDatabase, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -11,7 +11,8 @@ import { migrate } from "./migrate";
 import { createDatabase, type Database } from "./pool";
 import { saveRepoSecret } from "./repo-secrets";
 import { sealingKeysFrom } from "./sealed";
-import { addRepo, disableRepos, isEnabledRepo, listRepoPolicies, listRepos, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
+import { addRepo, disableRepos, isEnabledRepo, listRepoPolicies, listRepos, repoSandboxPlan, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
+import { changeSettings } from "./settings";
 import { events, repoSecrets, repos } from "./schema";
 import { repoStream } from "./streams";
 
@@ -129,7 +130,7 @@ describeDb("the repo registry on Postgres", () => {
   test("setRepoPolicy writes the row and one repo.policy_changed naming only what changed, in the activity log under the repo", async () => {
     const repo = RepoFullName.parse("acme/policy");
     await seedRepo(pg.db, repo);
-    const next: RepoPolicy = { autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true };
+    const next: RepoPolicy = { autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true, sandboxPlan: null };
     const requestId = randomUUID();
     expect(await setRepoPolicy(pg.db, { repo, next, by: OWNER, requestId })).toEqual({ kind: "changed", policy: next, revision: 1 });
     expect(await listRepos(pg.db)).toEqual([{ fullName: repo, enabled: true, policy: next }]);
@@ -142,6 +143,19 @@ describeDb("the repo registry on Postgres", () => {
     ]);
     const [entry] = (await listActivity(pg.db, { limit: 1 })).entries;
     expect(entry).toMatchObject({ subject: { kind: "repo", repo }, action: "changed_repo_policy", actor: OWNER, detail: "Autonomy: Auto → Trial; Max running jobs: No repo cap → 2; Default harness: Workspace default → Codex; Default model: Harness default → GPT-6.2 Sol; Require Bugbot review: Off → On" });
+    await pg.db.delete(repos);
+  });
+
+  test("a repo's sandbox starts at its own size, else at the factory default, which a removed repo also gets", async () => {
+    const repo = RepoFullName.parse("acme/sized");
+    await seedRepo(pg.db, repo);
+    expect(await repoSandboxPlan(pg.db, repo)).toBe("2c-4g");
+    await changeSettings(pg.db, { next: { ...DEFAULT_SETTINGS, sandboxPlan: "4c-8g" }, by: OWNER, requestId: randomUUID() });
+    expect(await repoSandboxPlan(pg.db, repo), "the factory default moved").toBe("4c-8g");
+    await setRepoPolicy(pg.db, { repo, next: { ...DEFAULT_REPO_POLICY, sandboxPlan: "16c-32g" }, by: OWNER, requestId: randomUUID() });
+    expect(await repoSandboxPlan(pg.db, repo), "the repo's own size wins, above the factory's largest").toBe("16c-32g");
+    expect(await repoSandboxPlan(pg.db, RepoFullName.parse("acme/removed"))).toBe("4c-8g");
+    await changeSettings(pg.db, { next: DEFAULT_SETTINGS, by: OWNER, requestId: randomUUID() });
     await pg.db.delete(repos);
   });
 

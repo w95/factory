@@ -1,7 +1,7 @@
 "use client";
 
 import { type ModelSpend, totalTokens, type TurnTokens } from "@factory/core";
-import { computePrice, computeText, formatTokens, formatUsd, missingLabel, missingOf, modelSpendText, NOT_METERED, tokensTitle, UNPRICED } from "../live/format";
+import { computePrice, computeRateTitle, formatTokens, formatUsd, missingLabel, missingOf, modelSpendText, NOT_METERED, tokensTitle, UNPRICED } from "../live/format";
 import { useComputeRate } from "./compute-rate";
 
 const NONE = <span className="text-muted-foreground">-</span>;
@@ -19,9 +19,9 @@ export function ModelPrice({ model }: { model: ModelSpend }) {
   );
 }
 
-export function ComputePrice({ seconds }: { seconds: number }) {
+export function ComputePrice({ billableSeconds }: { billableSeconds: number }) {
   const usdPerHour = useComputeRate();
-  return <span title={seconds > 0 ? (computeText(seconds, usdPerHour).title ?? undefined) : undefined}>{seconds > 0 ? computePrice(seconds, usdPerHour) : NONE}</span>;
+  return <span title={billableSeconds > 0 ? computeRateTitle(usdPerHour) : undefined}>{billableSeconds > 0 ? computePrice(billableSeconds, usdPerHour) : NONE}</span>;
 }
 
 export function Tokens({ tokens }: { tokens: TurnTokens | null }) {

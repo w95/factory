@@ -5,13 +5,14 @@ describe("repo policy", () => {
   const messages = (input: unknown) => RepoPolicy.safeParse(input).error?.issues.map((i) => i.message);
 
   test("a model the harness does not offer, a model with no harness, and a cap out of bounds are refused", () => {
-    expect(RepoPolicy.safeParse({ autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: false }).success).toBe(true);
+    expect(RepoPolicy.safeParse({ autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: false, sandboxPlan: "4c-8g" }).success).toBe(true);
     expect(RepoPolicy.safeParse(DEFAULT_REPO_POLICY).success).toBe(true);
     expect(messages({ ...DEFAULT_REPO_POLICY, defaultHarness: "codex", defaultModel: "grok-4.6" })).toEqual(["That harness does not offer this model. Pick one from the list."]);
     expect(messages({ ...DEFAULT_REPO_POLICY, defaultModel: "gpt-6.2-sol" })).toEqual(["That harness does not offer this model. Pick one from the list."]);
     expect(messages({ ...DEFAULT_REPO_POLICY, maxRunning: 0 })).toEqual(["At least one job must be able to run."]);
     expect(messages({ ...DEFAULT_REPO_POLICY, maxRunning: 51 })).toEqual(["At most 50 jobs can run at once."]);
     expect(RepoPolicy.safeParse({ ...DEFAULT_REPO_POLICY, autonomy: "yolo" }).success).toBe(false);
+    expect(messages({ ...DEFAULT_REPO_POLICY, sandboxPlan: "3c-6g" })).toEqual(["Pick a sandbox size."]);
   });
 
   test("a repo with no default harness inherits, one with a harness brings its model", () => {
@@ -21,9 +22,9 @@ describe("repo policy", () => {
 
   test("repoPolicyChanges names only the fields that differ, and the activity line labels them", () => {
     expect(repoPolicyChanges(DEFAULT_REPO_POLICY, DEFAULT_REPO_POLICY)).toEqual({});
-    const next = { autonomy: "trial", maxRunning: 1, defaultHarness: "codex", defaultModel: null, requireBugbot: true } as const;
+    const next = { autonomy: "trial", maxRunning: 1, defaultHarness: "codex", defaultModel: null, requireBugbot: true, sandboxPlan: "8c-16g" } as const;
     const changes = repoPolicyChanges(DEFAULT_REPO_POLICY, next);
-    expect(changes).toEqual({ autonomy: { from: "auto", to: "trial" }, max_running: { from: null, to: 1 }, default_harness: { from: null, to: "codex" }, require_bugbot: { from: false, to: true } });
-    expect(describeRepoPolicyChanges(changes)).toBe("Autonomy: Auto → Trial; Max running jobs: No repo cap → 1; Default harness: Workspace default → Codex; Require Bugbot review: Off → On");
+    expect(changes).toEqual({ autonomy: { from: "auto", to: "trial" }, max_running: { from: null, to: 1 }, default_harness: { from: null, to: "codex" }, require_bugbot: { from: false, to: true }, sandbox_plan: { from: null, to: "8c-16g" } });
+    expect(describeRepoPolicyChanges(changes)).toBe("Autonomy: Auto → Trial; Max running jobs: No repo cap → 1; Default harness: Workspace default → Codex; Require Bugbot review: Off → On; Sandbox size: Workspace default → 8 CPU, 16 GB");
   });
 });

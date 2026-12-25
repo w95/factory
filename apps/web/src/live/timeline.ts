@@ -8,7 +8,8 @@ import {
   reactorFailureText,
   addModelSpend,
   clockWith,
-  awakeSeconds,
+  type ComputeUse,
+  computeUse,
   jobAwake,
   isTerminalTurn,
   meteringOf,
@@ -420,7 +421,7 @@ export const attemptModel = (view: JobView): ModelSpend => modelSpendOf(view.tur
 
 export const jobModel = (view: JobView): ModelSpend => view.earlier.reduce((total, row) => addModelSpend(total, row.model), attemptModel(view));
 
-export const jobComputeSeconds = (view: JobView, now: number): number => awakeSeconds(jobAwake([...view.earlier.map((row) => row.clock), view.clock]), now);
+export const jobCompute = (view: JobView, now: number): ComputeUse => computeUse(jobAwake([...view.earlier.map((row) => row.clock), view.clock]), now);
 
 export function attemptsOf(view: JobView): AttemptRow[] {
   const current: AttemptRow = {

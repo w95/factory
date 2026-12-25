@@ -4,7 +4,9 @@ import { parseLine, PrEvidence } from "@factory/events";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { actsOf, attemptsOf, canInterrupt, EMPTY_VIEW, foldFeed, isStopping, attemptModel, jobComputeSeconds, jobModel, latestTurn, messageRoute, MESSAGE_TEXT_MAX, type OlderRows, openQuestion, retriablePrTurn, retryAnswered, withOlder } from "./timeline";
+import { actsOf, attemptsOf, canInterrupt, EMPTY_VIEW, foldFeed, isStopping, attemptModel, jobCompute, jobModel, latestTurn, messageRoute, MESSAGE_TEXT_MAX, type OlderRows, openQuestion, retriablePrTurn, retryAnswered, withOlder } from "./timeline";
+
+const jobComputeSeconds = (view: Parameters<typeof jobCompute>[0], now: number) => jobCompute(view, now).seconds;
 
 const TURN = TurnId.parse("turn_a");
 const FIXTURE = fileURLToPath(new URL("../../../../packages/testing/fixtures/acp/claude-0.110.1-turn.events.jsonl", import.meta.url));
@@ -67,6 +69,12 @@ describe("spend", () => {
     const view = foldFeed(EMPTY_VIEW, run(null));
     expect(jobComputeSeconds(view, T0 + 60 * MIN)).toBe(20 * 60);
     expect(jobComputeSeconds(view, T0 + 2 * MIN)).toBe(2 * 60);
+  });
+
+  test("a job whose sandbox was reserved on a larger plan bills that plan for the same time awake", () => {
+    const view = foldFeed(EMPTY_VIEW, [...claimed(), when({ type: "sandbox.reserved", payload: { name: "fx-a", plan: "4c-8g" } }, "attempt", 0), ...run(null).slice(claimed().length)]);
+    expect(jobCompute(view, T0 + 60 * MIN)).toEqual({ seconds: 20 * 60, billableSeconds: 4 * 20 * 60 });
+    expect(jobCompute(foldFeed(EMPTY_VIEW, run(null)), T0 + 60 * MIN), "an attempt with no plan bills at the rate itself").toEqual({ seconds: 20 * 60, billableSeconds: 20 * 60 });
   });
 });
 

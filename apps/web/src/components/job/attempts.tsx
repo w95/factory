@@ -3,7 +3,7 @@
 import { GitPullRequestIcon } from "lucide-react";
 import { StageBadge } from "@/components/stage-badge";
 import { cn } from "@/lib/utils";
-import { computeSeconds } from "@factory/core";
+import { awakeWindows, computeUse } from "@factory/core";
 import { LocalTime } from "@/components/local-time";
 import { Spend } from "@/components/spend";
 import { FAILURE_TEXT, outcomeText } from "../../live/format";
@@ -48,7 +48,7 @@ export function Attempts({ view, readAt }: { view: JobView; readAt: number }) {
                 </a>
               ) : null}
               <span className="ms-auto flex items-center gap-3 text-muted-foreground tabular-nums">
-                <Spend model={row.model} computeSeconds={computeSeconds(row.clock, now)} empty="No cost" />
+                <Spend model={row.model} compute={computeUse(awakeWindows(row.clock), now)} empty="No cost" />
                 <Sandbox until={row.keepSandboxUntil} now={now} />
               </span>
             </li>

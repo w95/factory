@@ -78,10 +78,10 @@ describeDb("the Repositories page's policy action", () => {
     expect([first.turn === null, held.turn === null]).toEqual([false, true]);
 
     await saveConnection(database!.db, sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64") }), "codex", { method: "api_key", apiKey: "sk-test-p3-000000000000" }, actorOf("owner1"));
-    const next = { autonomy: "trial", maxRunning: "2", defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: "on" };
+    const next = { autonomy: "trial", maxRunning: "2", defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: "on", sandboxPlan: "4c-8g" };
     expect(await saveRepoPolicy({ kind: "idle" }, await formOf(next))).toMatchObject({ kind: "saved" });
     expect(asked).toEqual(["change_settings", "change_settings"]);
-    expect(await policy()).toEqual({ autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true });
+    expect(await policy()).toEqual({ autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true, sandboxPlan: "4c-8g" });
     expect(await facts()).toHaveLength(2);
     expect(kicked.filter((key) => key.startsWith(`advanceJob:${held.job}:intent:`)), "the waiting job is kicked once the cap rises").toHaveLength(1);
   });

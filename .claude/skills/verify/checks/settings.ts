@@ -21,7 +21,7 @@ async function signIn(who: string, out: string, invite: string): Promise<{ ok: b
 }
 
 /** Starts from a fresh /settings, so no earlier save's message is read as this one's. */
-async function save(owner: Dashboard, values: { harness?: string; model?: string; maxRunning?: string; rate?: string; noBrowserLimits?: boolean }): Promise<string> {
+async function save(owner: Dashboard, values: { harness?: string; model?: string; maxRunning?: string; rate?: string; sandbox?: string; noBrowserLimits?: boolean }): Promise<string> {
   const { page } = owner;
   await page.goto("/settings");
   // The rate is a text field with no browser limit, so only the cap's needs lifting.
@@ -31,6 +31,7 @@ async function save(owner: Dashboard, values: { harness?: string; model?: string
   if (values.model !== undefined) await form.getByRole("combobox", { name: "Default model" }).selectOption(values.model);
   if (values.maxRunning !== undefined) await form.getByRole("spinbutton", { name: "Max running jobs" }).fill(values.maxRunning);
   if (values.rate !== undefined) await form.getByRole("textbox", { name: "Compute rate (USD an hour)" }).fill(values.rate);
+  if (values.sandbox !== undefined) await form.getByRole("combobox", { name: "Sandbox size" }).selectOption(values.sandbox);
   await form.getByRole("button", { name: "Save" }).click();
   const outcome = form.locator("[data-save-bar] [role=status]:not(svg)").filter({ hasNotText: /unsaved changes|^Saving/i });
   await outcome.waitFor();
@@ -89,7 +90,7 @@ try {
   const rateFact = await rows("select payload->'changes' from events where stream = 'settings:workspace' order by seq desc limit 1");
   expect(Bun.deepEquals(JSON.parse(rateFact), { compute_usd_per_hour: { from: 0.158, to: 0.316 } }), "settings.changed names only the rate", { rateFact });
   await page.goto("/spend");
-  const estimate = await page.locator('[title*="while a sandbox is awake"]').first().getAttribute("title");
+  const estimate = await page.locator('[title*="sandbox is awake, the compute rate on the Settings page"]').first().getAttribute("title");
   expect(estimate?.includes("$0.316/h") === true, "/spend prices compute at the saved rate", { estimate });
   await owner.capture("03c-spend-at-new-rate", "main");
   const negative = await save(owner, { rate: "-1", noBrowserLimits: true });
@@ -128,7 +129,17 @@ try {
   const saveButton = page.getByRole("form", { name: "Settings" }).getByRole("button", { name: "Save" });
   const background = String(await saveButton.evaluate("(button) => getComputedStyle(button).backgroundColor"));
   expect(background !== "rgb(0, 87, 255)", "with nothing changed, Save is not the solid blue primary", { background });
-  await save(owner, { model: "", maxRunning: "3", rate: "0,158" });
+  const sized = await save(owner, { sandbox: "4c-8g" });
+  expect(sized === "Saved.", "saving a larger sandbox size says Saved.", { sized });
+  const plans = () => rows("select sandbox_plan from settings");
+  expect((await plans()) === "4c-8g", "the row holds the new sandbox size", { row: await plans() });
+  const sizeFact = await rows("select payload->'changes' from events where stream = 'settings:workspace' order by seq desc limit 1");
+  expect(Bun.deepEquals(JSON.parse(sizeFact), { sandbox_plan: { from: "2c-4g", to: "4c-8g" } }), "settings.changed names only sandbox_plan", { fact: sizeFact });
+  const shownSize = await page.getByRole("combobox", { name: "Sandbox size" }).inputValue();
+  expect(shownSize === "4c-8g", "after the save the form still shows the saved size", { shownSize });
+  await owner.capture("05-sandbox-size-saved", "main");
+  await save(owner, { model: "", maxRunning: "3", rate: "0,158", sandbox: "2c-4g" });
+  expect((await plans()) === "2c-4g", "the check puts the default sandbox size back", { row: await plans() });
   expect((await settingsRow()) === "claude|-|3|0.158", "a rate typed with a decimal comma saves as the same price, and the check puts the defaults back", { row: await settingsRow() });
 
   await page.goto("/settings/members");

@@ -76,6 +76,8 @@ export class LocalSandboxApi {
   readonly execs: string[] = [];
   readonly uploads: string[] = [];
   readonly created: string[] = [];
+  /** The plan each create named, or null when it left the size to Render. */
+  readonly plans = new Map<string, string | null>();
   private readonly env = new Map<string, Record<string, string>>();
   private readonly names = new Map<string, string | null>();
   private readonly children = new Set<ChildProcess>();
@@ -119,8 +121,9 @@ export class LocalSandboxApi {
     this.failExec += n;
   }
 
-  async create(input: { name?: string; env?: Record<string, string> }) {
+  async create(input: { name?: string; env?: Record<string, string>; plan?: string }) {
     const id = `sbx-${randomBytes(10).toString("hex")}`;
+    this.plans.set(id, input.plan ?? null);
     this.env.set(id, input.env ?? {});
     this.names.set(id, input.name ?? null);
     this.created.push(id);

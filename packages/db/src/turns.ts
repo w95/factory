@@ -21,6 +21,7 @@ import {
   type TurnOutcome,
   type TurnProgress,
   type WorkspaceSetup,
+  type SandboxPlan,
 } from "@factory/core";
 import {
   baseRefreshed,
@@ -53,7 +54,7 @@ import { wakeJob } from "./wakes";
 export type SetupResult = { ok: true } | { ok: false; exitCode: number | null; step: string; excerpt: string };
 
 export type TurnFact =
-  | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null }
+  | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null; plan?: SandboxPlan | null }
   | { kind: "sandbox_attached"; name: string; sandboxId: SandboxId; snapshotId: SnapshotId; credential: CredentialSource }
   | { kind: "workspace_prepared"; path: string; baseSha: string; mode: "scratch" | "clone" }
   | { kind: "workspace_set_up"; result: SetupResult }
@@ -101,8 +102,8 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
         attemptVersion = fact.streamVersion;
         switch (fact.type) {
           case sandboxReserved.type: {
-            const { name, recipe_hash } = sandboxReserved.payload.parse(fact.payload);
-            sandbox = { state: "reserved", name };
+            const { name, recipe_hash, plan } = sandboxReserved.payload.parse(fact.payload);
+            sandbox = { state: "reserved", name, plan: plan ?? null };
             setup = recipe_hash ? { state: "pending", recipe: recipe_hash } : { state: "none" };
             break;
           }
@@ -200,7 +201,7 @@ function factEvent(p: TurnProgress, fact: TurnFact): NewEvent {
   const turn_id = p.turn.id;
   switch (fact.kind) {
     case "sandbox_reserved":
-      return { type: sandboxReserved, source, payload: { name: fact.name, ...(fact.recipeHash && { recipe_hash: fact.recipeHash }) }, idempotencyKey: `sandbox-reserved:${of}` };
+      return { type: sandboxReserved, source, payload: { name: fact.name, ...(fact.recipeHash && { recipe_hash: fact.recipeHash }), ...(fact.plan && { plan: fact.plan }) }, idempotencyKey: `sandbox-reserved:${of}` };
     case "sandbox_attached":
       return {
         type: sandboxAttached,

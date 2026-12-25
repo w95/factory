@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeText, estimateUsd, formatAge, formatAgo, formatClock, formatDate, formatDateTime, formatDayRange, formatDuration, formatFullTime, formatRange, formatTokens, formatUsd, formatUtc, meteringText, missingLabel, missingOf, modelSpendText, outcomeText, spendText, turnEndLine, turnEndText, unpricedText } from "./format";
+import { computeRateTitle, computeText, estimateUsd, formatAge, formatAgo, formatClock, formatDate, formatDateTime, formatDayRange, formatDuration, formatFullTime, formatRange, formatTokens, formatUsd, formatUtc, meteringText, missingLabel, missingOf, modelSpendText, outcomeText, spendText, turnEndLine, turnEndText, unpricedText } from "./format";
 
 const tokens = { input: 12_000, output: 300, cacheRead: 0, cacheWrite: 0 };
 
@@ -24,14 +24,23 @@ test("a job that mixes priced, token-only and unmetered turns shows every part i
   expect(modelSpendText({ usd: null, tokens: unpricedTokens, unpricedTokens, unmeteredTurns: 1 }).text).toBe("4.1k tokens + 1 turn not metered");
 });
 
+const flat = (seconds: number) => ({ seconds, billableSeconds: seconds });
+
 test("compute is labeled as an estimate at the rate it was priced at, and less than a cent reads <$0.01", () => {
-  expect(computeText(3600, 0.158).text).toBe("~$0.16 compute");
-  expect(computeText(3600, 0.158).title).toStartWith("Estimate:");
-  expect(computeText(3600, 0.158).title).toContain("at up to $0.158/h");
-  expect(computeText(29, 0.158).text).toBe("<$0.01 compute");
-  expect(computeText(228, 0.158).text, "$0.01 at the 0.158 rate").toBe("~$0.01 compute");
-  expect(computeText(3600, 0.5).text, "an hour at the owner's $0.50 rate").toBe("~$0.50 compute");
-  expect(computeText(3600, 0).text, "a free sandbox costs nothing, not under a cent").toBe("$0.00 compute");
+  expect(computeText(flat(3600), 0.158).text).toBe("~$0.16 compute");
+  expect(computeText(flat(3600), 0.158).title).toStartWith("Estimate:");
+  expect(computeText(flat(3600), 0.158).title).toContain("at up to $0.158/h");
+  expect(computeText(flat(29), 0.158).text).toBe("<$0.01 compute");
+  expect(computeText(flat(228), 0.158).text, "$0.01 at the 0.158 rate").toBe("~$0.01 compute");
+  expect(computeText(flat(3600), 0.5).text, "an hour at the owner's $0.50 rate").toBe("~$0.50 compute");
+  expect(computeText(flat(3600), 0).text, "a free sandbox costs nothing, not under a cent").toBe("$0.00 compute");
+});
+
+test("an hour on a sandbox that costs twice the rate is priced twice, and the title names that hour and that price", () => {
+  const larger = computeText({ seconds: 3600, billableSeconds: 7200 }, 0.158);
+  expect(larger.text).toBe("~$0.32 compute");
+  expect(larger.title).toContain("awake about 1h 0m, at up to $0.316/h for its size");
+  expect(computeRateTitle(0.158)).toStartWith("Up to $0.158/h while a 1 CPU / 2 GB sandbox is awake");
 });
 
 test("token counts read k up to 999.9k and roll over to M", () => {
@@ -44,11 +53,11 @@ test("token counts read k up to 999.9k and roll over to M", () => {
 
 test("a line's known spend adds the compute estimate with ~, says unpriced when nothing is priced, and names what it leaves out", () => {
   const model = (over: Partial<Parameters<typeof unpricedText>[0]>) => ({ usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 0, ...over });
-  expect(spendText({ model: model({ usd: 0.5 }), computeSeconds: 3600, turns: 1 }, 0.5)).toBe("~$1.00");
-  expect(spendText({ model: model({ usd: 0.5 }), computeSeconds: 0, turns: 1 }, 0.5), "no estimate in it, no ~").toBe("$0.50");
-  expect(spendText({ model: model({ tokens }), computeSeconds: 0, turns: 1 }, 0.5)).toBe("unpriced");
-  expect(spendText({ model: model({}), computeSeconds: 0, turns: 0 }, 0.5), "nothing ran costs nothing").toBe("$0.00");
-  expect(spendText({ model: model({ tokens }), computeSeconds: 3600, turns: 1 }, 0.5), "compute alone when the model has no price").toBe("~$0.50");
+  expect(spendText({ model: model({ usd: 0.5 }), billableSeconds: 3600, turns: 1 }, 0.5)).toBe("~$1.00");
+  expect(spendText({ model: model({ usd: 0.5 }), billableSeconds: 0, turns: 1 }, 0.5), "no estimate in it, no ~").toBe("$0.50");
+  expect(spendText({ model: model({ tokens }), billableSeconds: 0, turns: 1 }, 0.5)).toBe("unpriced");
+  expect(spendText({ model: model({}), billableSeconds: 0, turns: 0 }, 0.5), "nothing ran costs nothing").toBe("$0.00");
+  expect(spendText({ model: model({ tokens }), billableSeconds: 3600, turns: 1 }, 0.5), "compute alone when the model has no price").toBe("~$0.50");
   expect(unpricedText(model({ usd: 0.5 }))).toBeNull();
   expect(unpricedText(model({ tokens, unmeteredTurns: 2 }))).toBe("12.3k tokens unpriced, 2 turns not metered");
   expect(unpricedText(model({ usd: 0.5, tokens, unpricedTokens: { input: 4_000, output: 100, cacheRead: 0, cacheWrite: 0 } }))).toBe("4.1k tokens unpriced");
@@ -107,7 +116,7 @@ test("left-out turns have one classification: unpriced for tokens, not metered f
   expect(missingLabel(missingOf({ usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 2 }))).toBe("not metered");
   expect(missingLabel(missingOf({ usd: 0.2, tokens, unpricedTokens: tokens, unmeteredTurns: 1 }))).toBe("unpriced + not metered");
   expect(missingLabel(missingOf({ usd: 0.2, tokens, unpricedTokens: null, unmeteredTurns: 0 }))).toBeNull();
-  expect(spendText({ model: { usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 2 }, computeSeconds: 0, turns: 2 }, 0.5)).toBe("not metered");
+  expect(spendText({ model: { usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 2 }, billableSeconds: 0, turns: 2 }, 0.5)).toBe("not metered");
 });
 
 test("an ended turn reads one line in the header, the activity and the trace, a failure included", () => {

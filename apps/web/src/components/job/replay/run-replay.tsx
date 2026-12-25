@@ -16,7 +16,7 @@ import { WaitingForSlot } from "@/components/waiting-for-slot";
 import { useHydrated } from "@/components/kit/use-form-action";
 import { cn } from "@/lib/utils";
 import { CREDENTIAL_TEXT, FAILURE_TEXT, formatDuration, formatUsd, modelSpendText, retryWaitOf, STATE_TEXT, turnEndText } from "../../../live/format";
-import { actsOf, driverOfView, idleAfterInterrupt, interruptOf, isStopping, jobComputeSeconds, jobModel, type JobView, latestTurn, retryFactsOf, stopOf } from "../../../live/timeline";
+import { actsOf, driverOfView, idleAfterInterrupt, interruptOf, isStopping, jobCompute, jobModel, type JobView, latestTurn, retryFactsOf, stopOf } from "../../../live/timeline";
 import type { FeedStatus } from "../../../live/use-event-source";
 import { useNow } from "../../../live/use-now";
 import { ChecksPill } from "../checks";
@@ -220,11 +220,11 @@ function Plan({ steps, live, slotWait, footer }: { steps: PlanStep[]; live: bool
   );
 }
 
-function Stats({ view, computeSeconds }: { view: JobView; computeSeconds: number }) {
+function Stats({ view, awake }: { view: JobView; awake: boolean }) {
   const model = jobModel(view);
   const tokens = model.tokens ? totalTokens(model.tokens) : null;
   // The header's Spend reads the same model spend with the same empty rule, so the two never disagree.
-  const cost = modelSpendText(model, computeSeconds > 0 ? formatUsd(0) : undefined);
+  const cost = modelSpendText(model, awake ? formatUsd(0) : undefined);
   const toolCalls = Object.values(view.trace.tools).reduce((n, calls) => n + calls, 0);
   const harness = harnessLine(view.harness);
   return (
@@ -462,7 +462,7 @@ function Header({ job, view, status, now, liveSince, titled }: { job: string; vi
             ) : turn && isTerminalTurn(turn.state) ? (
               <TurnEnd text={turn.outcome ? turnEndText(turn.n, turn.outcome, view.repo) : `Turn ${turn.n} ${STATE_TEXT[turn.state].toLowerCase()}`} failed={turn.state === "failed"} />
             ) : null}
-            <Spend model={total} computeSeconds={jobComputeSeconds(view, now)} suffix={view.attempt > 1 && total.usd !== null ? " in total" : undefined} />
+            <Spend model={total} compute={jobCompute(view, now)} suffix={view.attempt > 1 && total.usd !== null ? " in total" : undefined} />
             {view.repo ? <span className={cn("max-w-full truncate font-mono", titled && "@md:hidden")}>{view.repo}</span> : null}
             {view.pr ? (
               <a href={view.pr.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline">
@@ -710,7 +710,7 @@ export function RunReplay({ job, view, status, lastInitialKey, loadOlder, onTab,
   const working = workingText(view, status);
   const liveSince = liveSinceOf(view);
   const activityHeading = useId();
-  const computeSeconds = jobComputeSeconds(view, now);
+  const awake = jobCompute(view, now).seconds > 0;
   const current = steps.find((s) => s.status === "running" || s.status === "waiting" || s.status === "stopped" || s.status === "failed");
   const calling = view.trace.calling.at(-1)?.title ?? null;
   const step = current ? `${stepLabel(current)}${current.calling ? ` · ${current.calling}` : ""}` : calling;
@@ -722,7 +722,7 @@ export function RunReplay({ job, view, status, lastInitialKey, loadOlder, onTab,
           {/* The shell's header and footer stick only on windows at least 32rem tall, so below that the rail and output stick to the top. */}
           <aside aria-label="Plan" className="border-b [grid-area:rail] @3xl:border-e @3xl:border-b-0">
             <div className="flex flex-col gap-4 p-4 @3xl:sticky @3xl:top-0 @3xl:h-full @3xl:max-h-svh @3xl:overflow-y-auto @3xl:[@media(min-height:32rem)]:top-11 @3xl:[@media(min-height:32rem)]:max-h-[calc(100svh-5.25rem)]">
-              <Plan steps={steps} live={working !== null} slotWait={!latestTurn(view) && view.stage === "queued"} footer={<Stats view={view} computeSeconds={computeSeconds} />} />
+              <Plan steps={steps} live={working !== null} slotWait={!latestTurn(view) && view.stage === "queued"} footer={<Stats view={view} awake={awake} />} />
             </div>
           </aside>
           <section aria-label="Output" className="border-b p-4 [grid-area:output] @6xl:border-s @6xl:border-b-0">

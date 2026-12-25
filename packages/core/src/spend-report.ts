@@ -1,6 +1,6 @@
 import type { HarnessId } from "./harness";
 import type { RepoFullName } from "./ids";
-import { addModelSpend, type AwakeWindow, awakeSeconds, computeUsd, type ModelSpend, modelSpendOf, NO_MODEL_SPEND, type TurnMetering } from "./usage";
+import { addModelSpend, type AwakeWindow, billableSeconds, computeUsd, sandboxRateFactor, type ModelSpend, modelSpendOf, NO_MODEL_SPEND, type TurnMetering } from "./usage";
 
 export interface SpendSubject {
   harness: HarnessId;
@@ -25,14 +25,14 @@ export interface SpendWindow {
 
 export interface SpendLine {
   model: ModelSpend;
-  computeSeconds: number;
+  billableSeconds: number;
   turns: number;
 }
 
-export const NO_SPEND_LINE: SpendLine = { model: NO_MODEL_SPEND, computeSeconds: 0, turns: 0 };
+export const NO_SPEND_LINE: SpendLine = { model: NO_MODEL_SPEND, billableSeconds: 0, turns: 0 };
 
 /** The model spend that has a price plus the compute estimate. A turn with no price adds nothing. */
-export const knownSpendUsd = (line: SpendLine, usdPerHour: number) => (line.model.usd ?? 0) + computeUsd(line.computeSeconds, usdPerHour);
+export const knownSpendUsd = (line: SpendLine, usdPerHour: number) => (line.model.usd ?? 0) + computeUsd(line.billableSeconds, usdPerHour);
 
 /** `trend` holds the group's own line for each bucket of the summary's `series`, in the same order. */
 export interface SpendGroup {
@@ -76,9 +76,9 @@ const BUCKETS: Record<SpendBucket, { startOf: (at: number) => number; shift: (st
 };
 
 /** Sums two lines and keeps what each leaves out (unpriced tokens, unmetered turns), so a sum classifies like a single line. */
-export const addSpendLine = (a: SpendLine, b: SpendLine): SpendLine => ({ model: addModelSpend(a.model, b.model), computeSeconds: a.computeSeconds + b.computeSeconds, turns: a.turns + b.turns });
+export const addSpendLine = (a: SpendLine, b: SpendLine): SpendLine => ({ model: addModelSpend(a.model, b.model), billableSeconds: a.billableSeconds + b.billableSeconds, turns: a.turns + b.turns });
 
-const lineOfTurn = (turn: SpendTurn): SpendLine => ({ model: modelSpendOf([{ metering: turn.metering, ran: true }]), computeSeconds: 0, turns: 1 });
+const lineOfTurn = (turn: SpendTurn): SpendLine => ({ model: modelSpendOf([{ metering: turn.metering, ran: true }]), billableSeconds: 0, turns: 1 });
 
 interface SpendInput {
   turns: readonly SpendTurn[];
@@ -111,8 +111,8 @@ function seriesOf(turns: readonly SpendTurn[], computes: readonly SpendCompute[]
   const clipped = count(bucket) > SPEND_SERIES_MAX;
   const first = clipped ? shift(startOf(last), 1 - SPEND_SERIES_MAX) : startOf(from);
   const shownFrom = Math.max(from, first);
-  const buckets = new Map<number, { line: SpendLine; awakeMs: number }>();
-  for (let start = first; start < until; start = shift(start, 1)) buckets.set(start, { line: NO_SPEND_LINE, awakeMs: 0 });
+  const buckets = new Map<number, { line: SpendLine; billableMs: number }>();
+  for (let start = first; start < until; start = shift(start, 1)) buckets.set(start, { line: NO_SPEND_LINE, billableMs: 0 });
   for (const turn of turns) {
     const entry = buckets.get(startOf(turn.endedAt));
     if (entry) entry.line = addSpendLine(entry.line, lineOfTurn(turn));
@@ -121,20 +121,20 @@ function seriesOf(turns: readonly SpendTurn[], computes: readonly SpendCompute[]
     const end = Math.min(window.to ?? until, until);
     for (let at = Math.max(window.from, shownFrom); at < end; at = shift(startOf(at), 1)) {
       const entry = buckets.get(startOf(at));
-      if (entry) entry.awakeMs += Math.min(end, shift(startOf(at), 1)) - at;
+      if (entry) entry.billableMs += (Math.min(end, shift(startOf(at), 1)) - at) * sandboxRateFactor(window.plan);
     }
   }
   return {
     bucket,
-    points: [...buckets].map(([start, { line, awakeMs }]) => ({ start, line: { ...line, computeSeconds: Math.round(awakeMs / 1000) } })),
+    points: [...buckets].map(([start, { line, billableMs }]) => ({ start, line: { ...line, billableSeconds: Math.round(billableMs / 1000) } })),
     firstPartial: from > first,
     clipped,
   };
 }
 
 export function summarizeSpend(turns: readonly SpendTurn[], computes: readonly SpendCompute[], window: SpendWindow, usdPerHour: number): SpendSummary {
-  const awake = computes.map((c) => ({ subject: c, line: { ...NO_SPEND_LINE, computeSeconds: awakeSeconds(c.awake, window.until, window.from) } }));
-  const lines = [...turns.map((t) => ({ subject: t, line: lineOfTurn(t) })), ...awake.filter(({ line }) => line.computeSeconds > 0)];
+  const awake = computes.map((c) => ({ subject: c, line: { ...NO_SPEND_LINE, billableSeconds: billableSeconds(c.awake, window.until, window.from) } }));
+  const lines = [...turns.map((t) => ({ subject: t, line: lineOfTurn(t) })), ...awake.filter(({ line }) => line.billableSeconds > 0)];
   const input: SpendInput = { turns, computes, lines, window, usdPerHour };
   return {
     total: lines.reduce((total, { line }) => addSpendLine(total, line), NO_SPEND_LINE),

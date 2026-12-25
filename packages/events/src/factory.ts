@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/events/catalog.ts@21ce196
-import { MCP_LIMITS, McpServerName, ActorId, ComputeRate, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnId, TurnKind, TurnOutcome, turnPrompt, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
+import { MCP_LIMITS, McpServerName, ActorId, ComputeRate, SandboxPlan, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnId, TurnKind, TurnOutcome, turnPrompt, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
 import { z } from "zod";
 import { defineEvent } from "./define";
 import { ID_MAX, MODEL_MAX, TEXT_MAX, TITLE_MAX } from "./limits";
@@ -94,8 +94,11 @@ export const turnRequested = defineEvent(
 
 export const turnDispatched = defineEvent("attempt", "turn.dispatched", 1, z.strictObject({ turn_id: TurnId, generation: z.number().int().positive(), run_id: runId }));
 
-/** `recipe_hash` pins the repo's recipe for the attempt. A repo with none writes no key, so a reader older than recipes still parses it. */
-export const sandboxReserved = defineEvent("attempt", "sandbox.reserved", 1, z.strictObject({ name: sandboxName, recipe_hash: RecipeHash.nullable().optional() }));
+/**
+ * `recipe_hash` pins the repo's recipe for the attempt. A repo with none writes no key, so a reader older than recipes still parses it.
+ * `plan` pins the sandbox size the same way: a fact older than plans has none, and its sandbox was created at Render's default.
+ */
+export const sandboxReserved = defineEvent("attempt", "sandbox.reserved", 1, z.strictObject({ name: sandboxName, recipe_hash: RecipeHash.nullable().optional(), plan: SandboxPlan.optional() }));
 
 const credential = z.enum(CREDENTIAL_SOURCES);
 
@@ -533,6 +536,7 @@ export const settingsChanged = defineEvent(
         default_model: change(z.string().min(1).max(MODEL_MAX).nullable()),
         max_running: change(MaxRunning),
         compute_usd_per_hour: change(ComputeRate),
+        sandbox_plan: change(SandboxPlan),
       })
       .refine((changes) => Object.keys(changes).length > 0, "a settings change names at least one setting"),
   }),
@@ -553,6 +557,7 @@ export const repoPolicyChanged = defineEvent(
         default_harness: change(z.enum(HARNESS_IDS).nullable()),
         default_model: change(z.string().min(1).max(MODEL_MAX).nullable()),
         require_bugbot: change(z.boolean()),
+        sandbox_plan: change(SandboxPlan.nullable()),
       })
       .refine((changes) => Object.keys(changes).length > 0, "a policy change names at least one field"),
   }),

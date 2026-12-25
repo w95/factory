@@ -1,3 +1,4 @@
+import { formatRate, SandboxPlan, sandboxRateFactor } from "@factory/core";
 import { $ } from "bun";
 import { join } from "node:path";
 import { openDashboard } from "../scripts/drive";
@@ -43,6 +44,12 @@ try {
   assert(pageCompute, `the job header shows the compute estimate: ${header}`);
   assert(pageTitle?.startsWith("Estimate:"), `the compute is labeled as an estimate: ${pageTitle}`);
   note({ step: "job page", endedRow: ended, header, estimateTitle: pageTitle });
+
+  const plan = SandboxPlan.parse((await $`${db} rows ${`select payload->>'plan' from events where job = '${job}' and type = 'sandbox.reserved' order by seq desc limit 1`}`.text()).trim());
+  const rate = Number((await $`${db} rows ${"select compute_usd_per_hour from settings"}`.text()).trim());
+  const sizedRate = formatRate(rate * sandboxRateFactor(plan));
+  note({ step: "priced by sandbox size", plan, rate, sizedRate });
+  assert(pageTitle?.includes(`at up to ${sizedRate} for its size`), `the estimate prices the ${plan} sandbox the job reserved at ${sizedRate}: ${pageTitle}`);
 
   const [input, output, cacheRead, cacheWrite] = (await $`${db} rows ${`select input_tokens, output_tokens, cache_read_tokens, cache_write_tokens from turns where job = '${job}' and n = 1`}`.text()).trim().split("|");
   note({ step: "turn row", input, output, cacheRead, cacheWrite });

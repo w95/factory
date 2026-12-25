@@ -41,6 +41,16 @@ test("create leaves out an empty env, which Render has not been shown to accept"
   expect(sent.map((input) => "env" in input)).toEqual([false, true]);
 });
 
+test("create names the plan it was given, and leaves the size to Render when given none", async () => {
+  const { api, client } = setup();
+  const sent: object[] = [];
+  const create = api.create.bind(api);
+  api.create = (input) => (sent.push(input), create(input));
+  await client.create({ groupId, name: "sized", source: { kind: "base-image" }, networkPolicy: { type: "allow-all" }, plan: "4c-8g" });
+  await client.create({ groupId, name: "default-size", source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } });
+  expect(sent.map((input) => ("plan" in input ? input.plan : "left out"))).toEqual(["4c-8g", "left out"]);
+});
+
 test("a sandbox lands in the group create names, and a snapshot restores only inside its own group", async () => {
   const { api, client } = setup();
   const other = SandboxGroupId.parse(api.addGroup());

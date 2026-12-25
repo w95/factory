@@ -15,7 +15,7 @@ Every place that shows spend shows the model spend and an estimate of the sandbo
 ## How to get to it (user POV)
 
 - Open a job from the board. The meta line under the title shows the spend after the harness and model.
-- Hover the compute estimate to read how long the sandbox was awake and the hourly rate.
+- Hover the compute estimate to read how long the sandbox was awake and the hourly rate for its size: the compute rate on Settings times what the sandbox size the job reserved costs over 1 CPU / 2 GB.
 - Open `/` and find the job's card. The spend sits at the bottom right, before the PR link.
 - Click `Spend` in the sidebar for the totals. Pick a period at the top right, or `Custom`, two days and `Apply`.
 
