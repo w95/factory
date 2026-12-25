@@ -9,7 +9,8 @@ const STATIC_SECURITY_HEADERS = [
 
 const config: NextConfig = {
   poweredByHeader: false,
-  experimental: { mcpServer: false },
+  // The new job form posts its attached files to a server action: `ATTACHMENT_LIMITS.totalBytes` plus the form's own fields.
+  experimental: { mcpServer: false, serverActions: { bodySizeLimit: "9mb" } },
   transpilePackages: ["@factory/core", "@factory/db", "@factory/driver", "@factory/events", "@factory/github", "@factory/sandbox", "@factory/sources"],
   headers: async () => [{ source: "/:path*", headers: STATIC_SECURITY_HEADERS }],
   redirects: async () => [

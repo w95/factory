@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/events/catalog.ts@21ce196
-import { MCP_LIMITS, McpServerName, ActorId, ComputeRate, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnId, TurnKind, TurnOutcome, turnPrompt, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
+import { AttachmentMetas, MCP_LIMITS, McpServerName, ActorId, ComputeRate, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnId, TurnKind, TurnOutcome, turnPrompt, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
 import { z } from "zod";
 import { defineEvent } from "./define";
 import { ID_MAX, MODEL_MAX, TEXT_MAX, TITLE_MAX } from "./limits";
@@ -9,7 +9,7 @@ const id = z.string().min(1).max(ID_MAX);
 
 export const HttpsUrl = z.url({ protocol: /^https$/ }).max(500);
 
-/** A job enters the factory, at queued. Its stream is `job:<id>`. Claims stored before P2-1 carry no task, and claims stored before harness provenance no `harness_from`. `mcp_servers` is the MCP servers picked for the job; null, as in every claim stored before the pick existed, is every server that is on. */
+/** A job enters the factory, at queued. Its stream is `job:<id>`. Claims stored before P2-1 carry no task, and claims stored before harness provenance no `harness_from`. `mcp_servers` is the MCP servers picked for the job; null, as in every claim stored before the pick existed, is every server that is on. `attachments` names the files filed with the task, whose bytes sit in `job_attachments`. */
 export const jobClaimed = defineEvent(
   "job",
   "job.claimed",
@@ -23,6 +23,7 @@ export const jobClaimed = defineEvent(
     model: z.string().min(1).max(MODEL_MAX).nullable().default(null),
     harness_from: z.enum(HARNESS_FROM).nullable().default(null),
     mcp_servers: z.array(McpServerName).max(MCP_LIMITS.servers).nullable().default(null),
+    attachments: AttachmentMetas.default([]),
   }),
 );
 

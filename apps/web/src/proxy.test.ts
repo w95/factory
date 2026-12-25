@@ -70,7 +70,8 @@ test("the gate runs on every path but the model proxy, which authenticates by tu
 test("a screenshot opened as its own page gets a policy that loads and runs nothing; every other path keeps the page policy", () => {
   const page = contentSecurityPolicy("abc123", false);
   expect(responsePolicy(`/api/jobs/${encodeURIComponent("dashboard:1")}/screenshots/${"a".repeat(40)}`, page)).toBe("default-src 'none'; sandbox");
-  for (const path of ["/jobs/dashboard:1", "/api/jobs/dashboard:1/stream", "/api/jobs/dashboard:1/screenshots", "/api/jobs/x/screenshots/a/b"]) expect(responsePolicy(path, page), path).toBe(page);
+  expect(responsePolicy(`/api/jobs/${encodeURIComponent("dashboard:1")}/attachments/${"a".repeat(64)}`, page), "a person's attached file gets the same").toBe("default-src 'none'; sandbox");
+  for (const path of ["/jobs/dashboard:1", "/api/jobs/dashboard:1/stream", "/api/jobs/dashboard:1/screenshots", "/api/jobs/x/screenshots/a/b", "/api/jobs/x/attachments", "/api/jobs/x/attachments/a/b"]) expect(responsePolicy(path, page), path).toBe(page);
 });
 
 test("when the session cannot be read, a page request shows the unavailable page and an API request gets a 503, never a pass", () => {

@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { jobPath } from "@factory/core";
 import { commandMessage, dismissMessage, driverMessage, NO_TEXT, retryJobMessage } from "./refusals";
+import { readAttachments } from "./attachment-form";
 import { retryPr as retry } from "./retry-pr";
 import { MCP_PICK_FIELD } from "./mcp-pick";
 import { NewJobForm, notConnected, START_REFUSALS, startJob } from "./start-job";
@@ -18,7 +19,9 @@ const log = (msg: string, fields: Record<string, unknown>) => console.error(JSON
 
 export async function createJob(_previous: ActionState, form: FormData): Promise<ActionState> {
   const me = await requirePrincipal();
-  const draft = NewJobForm.safeParse({ submissionId: form.get("submissionId"), repo: form.get("repo") ?? undefined, task: form.get("task"), harness: form.get("harness") ?? undefined, model: form.get("model"), mcpServers: form.has(MCP_PICK_FIELD) ? form.getAll("mcp") : null });
+  const attached = await readAttachments(form);
+  if (!attached.ok) return { error: attached.error };
+  const draft = NewJobForm.safeParse({ submissionId: form.get("submissionId"), repo: form.get("repo") ?? undefined, task: form.get("task"), harness: form.get("harness") ?? undefined, model: form.get("model"), mcpServers: form.has(MCP_PICK_FIELD) ? form.getAll("mcp") : null, attachments: attached.files });
   if (!draft.success) return { error: draft.error.issues[0]?.message ?? "The form is incomplete." };
   const refused = await notConnected(db().db, draft.data);
   if (refused) return { error: refused };

@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/migrations/001_event_log.sql@21ce196
-import type { ActorId, Autonomy, ControlReason, SlackKind, SlackMessageState, BaseSnapshotBuildId, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, McpServerName, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SandboxGroupId, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
+import type { ActorId, AttachmentMeta, Autonomy, ControlReason, SlackKind, SlackMessageState, BaseSnapshotBuildId, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, McpServerName, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SandboxGroupId, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
 import { CONNECTED_SOURCES, HARNESS_FROM, HARNESS_IDS, SANDBOX_USD_PER_HOUR, SEAT_STATES } from "@factory/core";
 import { CLOCK_TYPES, HUMAN_TYPES } from "@factory/events";
 import { sql } from "drizzle-orm";
@@ -16,6 +16,8 @@ export const CLOCK_TYPE_LIST = sql.raw(CLOCK_TYPES.map((type) => `'${type}'`).jo
 const SEAT_STATE_LIST = sql.raw(SEAT_STATES.map((state) => `'${state}'`).join(", "));
 const HARNESS_LIST = sql.raw(HARNESS_IDS.map((harness) => `'${harness}'`).join(", "));
 const HARNESS_FROM_LIST = sql.raw(HARNESS_FROM.map((from) => `'${from}'`).join(", "));
+
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" });
 
 /** A transaction id. Text in TypeScript, so no precision is lost past 2^53. */
 const xid8 = customType<{ data: string; driverData: string }>({ dataType: () => "xid8" });
@@ -175,6 +177,8 @@ export const jobs = pgTable(
     harnessFrom: text("harness_from").$type<HarnessFrom>(),
     /** The MCP servers picked for the job. Null is every server that is on. */
     mcpServers: jsonb("mcp_servers").$type<McpServerName[]>(),
+    /** The files filed with the task. Their bytes sit in `job_attachments`. */
+    attachments: jsonb("attachments").$type<AttachmentMeta[]>().notNull().default([]),
     claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /** The transaction that wrote the job's job.claimed event. */
@@ -636,6 +640,18 @@ export const llmClosedTurns = pgTable("llm_closed_turns", {
   turnId: text("turn_id").$type<TurnId>().primaryKey(),
   closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** The bytes of a file filed with a job's task, named by `job.claimed`. Primary data, so `db:rebuild` keeps it. `pruneJob` deletes it with the job's events. */
+export const jobAttachments = pgTable(
+  "job_attachments",
+  {
+    job: text("job").$type<JobId>().notNull(),
+    sha256: text("sha256").notNull(),
+    data: bytea("data").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.job, t.sha256] })],
+);
 
 /** An MCP server the owner added. Primary data. The credential header's value is sealed with the server's name as associated data, and only the gateway route opens it. */
 export const mcpServers = pgTable(
