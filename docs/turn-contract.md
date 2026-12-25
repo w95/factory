@@ -320,6 +320,10 @@ export const OUTCOMES = {
   failed_sandbox:   { state: "failed",    failsJobWith: "turn_failed" },
   stopped_deadline: { state: "failed",    failsJobWith: "turn_failed" },
 } as const satisfies { [O in TurnOutcome]: { state: "done" | "cancelled" | "failed"; failsJobWith: "turn_failed" | "stop" | null } };
+/** Why a turn ended beyond its outcome, on turn.ended only with failed_sandbox. `frozen`: the sandbox stopped answering probes. */
+export const TURN_END_REASONS = ["frozen"] as const;
+/** The stage move of an end: OUTCOMES' failsJobWith, except failed_sandbox + frozen → waiting with cause sandbox, to ask a person. */
+export function turnEndMove(outcome: TurnOutcome, reason: TurnEndReason | null | undefined): TurnEndMove | null;
 /** end_turn → done; cancelled → cancelled; stopped → stopped_by "deadline" ? stopped_deadline : cancelled; credential_rejected → failed_start; the rest → failed_agent. */
 export function outcomeOf(finished: { stop: StopReason; stoppedBy: string | null }): TurnOutcome;
 ```
@@ -633,7 +637,7 @@ The rows are checked in order, and the first match wins:
 | `turn.state` `pending` | `start_turn` |
 | `turn.state` `running` | `follow(after: ingestedSeq, deadline)` |
 
-`follow` can return a result that comes from the sandbox rather than from the log: `lost`, `not_started`, `protocol_mismatch`, a protocol error, the sandbox being gone, or the hard deadline. A reload wouldn't see that result, so `performTurnStep` turns it straight into `end_turn`. `end_turn` is idempotent by its key, so a crash in between converges.
+`follow` can return a result that comes from the sandbox rather than from the log: `lost`, `not_started`, `protocol_mismatch`, a protocol error, the sandbox being gone, the sandbox frozen, or the hard deadline. A reload wouldn't see that result, so `performTurnStep` turns it straight into `end_turn`. `end_turn` is idempotent by its key, so a crash in between converges.
 
 The setup rows apply only to an attempt whose `sandbox.reserved` pinned a recipe. Its first turn runs setup once, after the workspace exists and before the agent starts. Later turns of the attempt find `setup` `ok` and skip it. A repo with no recipe pins none, so its turns take exactly the rows they took before recipes existed. A failed setup is a recorded fact, so a run that reloads after it still ends the turn `failed_setup` rather than starting the agent.
 
@@ -648,13 +652,14 @@ export type TurnFact =
   | { kind: "workspace_prepared"; path: string; baseSha: string; mode: "scratch" | "clone" }
   | { kind: "workspace_set_up"; result: SetupResult }
   | { kind: "turn_started"; runId: string; sandboxId: SandboxId; deadline: Date }
-  | { kind: "turn_ended"; outcome: TurnOutcome; lastSeq: number; costUsd: number | null }
+  | { kind: "turn_ended"; outcome: TurnOutcome; lastSeq: number; costUsd: number | null; reason?: TurnEndReason }
   | { kind: "pr_dispatched"; requestSeq: number | null; runId: string };
 
 /**
  * The only writer of turn lifecycle facts. One transaction: append to attempt:<job>#<n> with
  * expectedVersion = progress.attemptVersion and the fact's derived key, then, only if inserted,
- * the fact's effect (turn_ended with OUTCOMES[o].failsJobWith → moveStage(failed, "<failsJobWith>:<turn>"), so a manual stop moves the job with cause stop).
+ * the fact's effect (turn_ended → turnEndMove(outcome, reason): moveStage(failed, "<cause>:<turn>"), so a manual stop moves the job with cause stop,
+ * or for failed_sandbox with reason frozen moveStage(waiting, sandboxAskMoveId(turn)), where a person picks a larger sandbox or keeps the job stopped).
  * "conflict": someone else wrote first; the caller reloads. "already": the key existed.
  */
 export async function recordTurnFact(db: Db, p: TurnProgress, fact: TurnFact): Promise<"recorded" | "already" | "conflict">;
@@ -669,7 +674,7 @@ export async function loadTurnProgress(db: Queryable, turn: TurnId): Promise<Tur
 | `setup_workspace` | (prepared, recipe pinned) | when a required secret is not saved, nothing. Otherwise upload `buildScript(pinned recipe, checkout, { checks: false, user, secrets })` to the root-only `<factory root>/setup/<key>.sh` and the repo's secrets to `<key>.env` beside it, then launch it detached (`setsid`) under `flock` and `timeout` (`timings.setupMs`, 20 min); wait for `<key>.code`. System packages and runtimes run as root, each setup command through `runuser` as the agent user | `workspace.set_up { ok }`, or `{ ok: false, exit_code, step, excerpt }` with `step` from `BUILD_EXIT` and `excerpt` the scrubbed end of the log, secret values redacted. `exit_code` is null when setup never ran (a required secret not saved) or exited 0 but left a secret where the agent could read it; key `workspace-set-up:<job>#<a>` | A launch finds the code file, removes `<key>.env`, and starts nothing, or waits on the lock held by the first launch, so setup runs once per sandbox. A crash between the exec and the fact reads the same code. The time limit counts from the first launch |
 | `start_turn` | (prepared) | `host.putInput(turn, inputOf(p))`, same bytes every time | `turn.started { run_id, sandbox_id, deadline = now + TURN_DEADLINE }`, key `turn-started:<turn>` | the upload converges, and the fact is fenced |
 | `follow` | `turn.started` | `host.start` (idempotent), then follow segments. The driver starts here | per line: `turn:<t>` rows and stage effects, in the same transaction | the stream head is the cursor, and the claim is `link(2)` |
-| `end_turn` | `memory_limit.raised { turn_id, plan, raised }`, key `memory-limit:<turn>`, when a command the agent ran (a `tool.started` of kind `execute`) set a Node, JVM or Go memory limit above `sandboxMemoryLimitMb` of the plan the attempt reserved (`raisedMemoryLimits` in `packages/core/src/memory-limit.ts`; an attempt reserved before plans reads as Render's `1c-2g`). Best effort: a failure is logged and the turn ends as it would have. `input` is a clipped preview, so a limit past the clip is missed | a best-effort `host.reap` first for any end but `sandbox_gone`; a reap that fails is logged and never keeps the turn open | `turn.ended { outcome, last_seq, cost_usd }`, key `turn-ended:<turn>`, plus `moveStage(failed)` when `OUTCOMES[o].failsJobWith` is set | the key returns the first. Effects run only when the row was inserted. The note is fenced by the attempt version like the end, and `turn.ended` lands right after it; a retry finds the note by its key and records it once |
+| `end_turn` |  | a best-effort `host.reap` first for any end but `sandbox_gone` and `frozen`; a reap that fails is logged and never keeps the turn open | `turn.ended { outcome, last_seq, cost_usd, reason? }`, key `turn-ended:<turn>`, plus the move `turnEndMove(outcome, reason)` names: `failed`, or `waiting` with cause `sandbox` for a frozen sandbox. `reason` is written only with `failed_sandbox`. After a frozen end that this run wrote, a best-effort `terminate` of the sandbox | the key returns the first. Effects run only when the row was inserted. The end comes before the terminate, so a retry never finds the sandbox gone by its own hand; the reactor's release is the terminate that always happens. The note is fenced by the attempt version like the end, and `turn.ended` lands right after it; a retry finds the note by its key and records it once |
 | `dispatch_pr` | none | `tasks.start("openPr", [{ job, attempt, turn_id, request_seq }], "openPr:<turn>")` | `pr.dispatched { request_seq, run_id }`, key `pr-dispatched:<turn>` | Render dedupes the key and returns the first run. The fact stops the step from being chosen again |
 
 `dispatch_pr` is the one step whose fact comes *after* its side effect. With the fact first, a crash would leave the turn dispatched with no run, and the step would never be chosen again. The idempotency key makes the side effect safe to repeat, and the run id it returns is the fact's payload.
@@ -699,6 +704,17 @@ The other facts come *before* their side effects. For example, the sandbox name 
 
 The task's `timeoutSeconds` is 4 h, which covers the deadline plus setup.
 
+**Checkpoints during `follow`.** While `streamTurn` runs, `startCheckpoints` (`apps/workflows/src/turn/checkpoint.ts`) saves the workspace to GitHub on a timer of its own, so a sandbox that freezes loses little work. The sandbox still holds no write credential.
+
+1. It waits `checkpointIntervalMs(jobs with a live turn)` (`packages/core/src/checkpoint.ts`): 5 minutes while few jobs run, stretching to 15 so all of them together stay inside `CHECKPOINT.hourlyWriteBudget` GitHub writes an hour. `timings.checkpoint` overrides the interval and the timeout.
+2. `takeCheckpoint` runs `host.checkpoint(turn, base)` against the base `openPr` would push onto (`loadPrHandoff`'s `base`). The read collects the main checkout as `changes` does and every linked git worktree, and writes only `checkpoint.json`, never `changes.json`.
+3. It pushes the main set to `factory/<key>-wip` and each worktree to `factory/<key>-wip-<slug>`, as one commit on base per branch, with the PR push's secrets gate. An unchanged workspace (the same digest as the last checkpoint this loop saved) makes no GitHub call, and a branch whose head already holds the set is left alone.
+4. When a commit was created, `recordCheckpoint` appends `checkpoint.pushed { turn_id, branch, sha, tree_sha, files, worktrees }` to the attempt stream, key `checkpoint:<turn>:<tree sha>` with the worktrees' trees folded in. It is unfenced: it never moves a stage, and a turn fact that loses the version race to it reloads and decides again.
+5. Each checkpoint is bounded by `CHECKPOINT.timeoutMs` (2 min). A failure, a refusal or a timeout is logged and skipped, and the next interval tries again.
+6. The `follow` step stops the loop in a `finally` before it acts on the stream's end. `stop()` aborts the wait and any checkpoint in flight and returns within a second, so a checkpoint never changes a turn's outcome or holds up its end, the frozen end included.
+
+A deps with no `checkpoints` builder (scratch workspaces, tests) takes none. The local factory takes them with `FACTORY_LOCAL_CHECKPOINT_INTERVAL_MS`, saved by a local stand-in for GitHub. The `-wip` branches are removed when the job merges, is stopped or is pruned; a failed job keeps them.
+
 #### 4.3 Streaming and ingesting
 
 ```ts
@@ -707,13 +723,18 @@ export type StreamEnd =
   | { kind: "finished" }                                       // driver.finished ingested; reload decides end_turn
   | { kind: "lost" } | { kind: "not_started" } | { kind: "protocol_mismatch" }
   | { kind: "protocol_error"; error: LineProtocolError | "gap" }
-  | { kind: "sandbox_gone" } | { kind: "hard_deadline" };
+  | { kind: "sandbox_gone" } | { kind: "frozen" } | { kind: "hard_deadline" };
 /**
  * host.start, then loop follow segments from the ingester's committed head:
- *   paused → reattach now; dropped (ECONNRESET, abort, timeout, 5xx) → backoff 1, 2, 4 … 30 s and reattach;
+ *   paused → reattach now; dropped (ECONNRESET, abort, timeout, 5xx) → probe the sandbox, then backoff 1, 2, 4 … 30 s and reattach;
  *   exit finished without an ingested driver.finished → protocol_error finish_refused, which ends the turn failed_protocol at once:
  *     every line through the terminal one is committed, so the driver's own end was refused;
  *   404/410 on the sandbox → sandbox_gone. Uploads the deadline stop as above.
+ * A probe is an exec of `true` (timings.probes: 30 s timeout). One that is not answered makes the next segments short
+ * (one probe interval) and spaces the next probe a minute after it. Three unanswered in a row, with no line committed
+ * between them, → frozen; an answer, a paused segment or a new line starts the count again. A probe also runs before
+ * host.start, so a run revived on a frozen sandbox reaches frozen in three probes instead of hanging in start.
+ * Gone (404/410) and the hard deadline win over frozen.
  */
 export async function streamTurn(deps: TurnDeps, p: TurnProgress, step: Extract<TurnStep, { kind: "follow" }>): Promise<StreamEnd>;
 
@@ -975,7 +996,8 @@ A zombie only wastes compute until the turn ends.
 | The driver is `SIGKILL`ed or OOMs | The follower sees no bytes and a dead owner. It prints every complete line, drops the torn tail and exits `lost`. `end_turn` reaps the agent group and records `failed_lost`. The job moves to `failed` (`turn_failed`) |
 | The agent crashes | `agent.exit` → `driver.finished agent_exited` → `failed_agent` |
 | The driver hangs while alive | caught by the deadline: the stop is sent, then, after one catch-up follow, a reap at `deadline + 2 min` → `stopped_deadline` |
-| An exec drops (`ECONNRESET`, 5xx, timeout) | `streamTurn` backs off and reattaches from the committed head |
+| An exec drops (`ECONNRESET`, 5xx, timeout) | `streamTurn` probes the sandbox. Answered, it backs off and reattaches from the committed head |
+| The sandbox freezes (out of memory, a hung kernel) | the follow drops and probes go unanswered. After three, a minute apart with no new line, the turn ends `failed_sandbox` with `reason: "frozen"`, the job moves to `waiting` (cause `sandbox`) with a question, and the run terminates the sandbox. A run that dies before the end leaves the turn running, and its retry probes again; one that dies after it changes nothing on retry. A job in stage `pr` cannot move to `waiting` for its sandbox, so there `recordTurnFact` writes the end without the reason and the job stays in `pr`, as after any failed turn |
 | A follower is killed | same as a dropped exec |
 | A task is killed and Render doesn't retry | the orphaned follower keeps the sandbox awake for ≤ 10 min, then the sandbox suspends after 15 min idle and freezes the driver. `reviveTurn` dispatches generation + 1, whose first exec resumes the sandbox, and the driver continues. Agent API calls that were in flight while frozen may fail; the agent handles that |
 | A run is cancelled through the API | no retry; same as above |

@@ -13,6 +13,7 @@ import {
   commandStarted,
   checksFinished,
   checksStarted,
+  checkpointPushed,
   controlDelivered,
   controlRequested,
   controlSettled,
@@ -47,6 +48,7 @@ import {
   reactorRecovered,
   sandboxAttached,
   sandboxReleased,
+  checkpointsRemoved,
   sandboxReleaseRequested,
   sandboxReserved,
   turnEnded,
@@ -113,6 +115,7 @@ export const OWNERS: ReadonlyMap<string, string> = new Map([
   ...[jobStageChanged, jobStageRefused].map((spec) => [spec.type, "moveStage"] as const),
   ...[prOpened, prFailed].map((spec) => [spec.type, "recordPrResult"] as const),
   [prPushing.type, "recordPrHead"],
+  [checkpointPushed.type, "recordCheckpoint"],
   [memoryLimitRaised.type, "recordMemoryLimitRaised"],
   ...[prRetryRequested, answerRecorded, controlRequested, revertRetryRequested, mergeApproved, attemptRetryRequested, driverChanged, attentionDismissed, commandRequested].map(
     (spec) => [spec.type, "recordIntent"] as const,
@@ -130,7 +133,7 @@ export const OWNERS: ReadonlyMap<string, string> = new Map([
   [memberRemoved.type, "removeMember"],
   [settingsChanged.type, "changeSettings"],
   [keyBackupConfirmed.type, "confirmKeyBackup"],
-  [repoPolicyChanged.type, "setRepoPolicy"],
+  [repoPolicyChanged.type, "setRepoPolicy and setRepoSandboxPlan"],
   [repoAdded.type, "addRepo"],
   [repoEnabledChanged.type, "setRepoEnabled"],
   [repoSecretSaved.type, "saveRepoSecret"],
@@ -140,6 +143,7 @@ export const OWNERS: ReadonlyMap<string, string> = new Map([
   [repoSecretRemoved.type, "deleteRepoSecret"],
   [repoSecretChecksChanged.type, "setRepoSecretChecks"],
   [jobArchived.type, "retainJob"],
+  [checkpointsRemoved.type, "recordCheckpointsRemoved"],
 ]);
 
 /**

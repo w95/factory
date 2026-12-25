@@ -1,5 +1,6 @@
 export * from "./app";
 export * from "./changes";
+export { CHECKPOINT_RETRY, CHECKPOINT_TRAILER, type CheckpointOptions, type CheckpointPush, type CheckpointRefusal, type CheckpointResult, type Checkpoints, checkpoints } from "./checkpoint";
 export type { CloseAnswer, CloseHooks } from "./close";
 export { jobCommentMarker, revertMarker, supersededMarker } from "./comments";
 export * from "./config";

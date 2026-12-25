@@ -28,7 +28,7 @@ import {
   commandsOf,
   endsHold,
   type Answer,
-  answerText,
+  asksSandboxQuestion,
   type ControlKind,
   type ControlReason,
   controlOf,
@@ -49,12 +49,16 @@ import {
   parseCursor,
   type Question,
   reportMoveId,
+  sandboxAskMoveId,
+  sandboxQuestion,
+  type SandboxUpgrade,
   sanitizeDisplay,
   type QuestionId,
   type RetryRecord,
   type RetryRow,
   type Stage,
   type StoredCause,
+  type TurnEndReason,
   type TurnId,
   type TurnOutcome,
   type TurnState,
@@ -66,7 +70,7 @@ import type { FeedEvent } from "@factory/db";
 import { type Activity, activityOf, clip, clockEventOf, clockFactsOf, driverTokens, isRetriablePrFailure, type PrEvidence, type PrRequest, prFailureQuestion, type StageReport, type StoredPrFailure } from "@factory/events";
 import { type RetryClose, retryRefusedText, type RetryRefusal } from "../jobs/refusals";
 import { type AttemptTrace, EMPTY_TRACE, traceCallEnded, traceWith } from "./attempt-trace";
-import { outcomeText, type RetryFacts } from "./format";
+import { outcomeText, type RetryFacts, shownAnswerText } from "./format";
 import { memoryGb, raisedText } from "./memory-limit-text";
 
 export type TurnMark = { phase: "requested"; prompt: string } | { phase: "started"; sandboxId: string; credential: CredentialSource | null } | { phase: "resumed"; generation: number } | { phase: "ended"; outcome: TurnOutcome; text: string; metering: TurnMetering };
@@ -152,6 +156,8 @@ export interface AttemptStart {
   failure: FailureCause;
   outcome: TurnOutcome | null;
   pr: AttemptRow["pr"];
+  /** Set when a person's sandbox upgrade opened the attempt. */
+  upgrade?: SandboxUpgrade;
 }
 
 /** An earlier attempt's row comes from its retry record, the current one's from the live view. */
@@ -196,6 +202,8 @@ export interface TurnSummary {
   n: number;
   state: TurnState;
   outcome: TurnOutcome | null;
+  /** Why the turn ended beyond its outcome, such as a sandbox that stopped answering. */
+  reason?: TurnEndReason;
   credential: CredentialSource | null;
   costUsd: number | null;
   tokens: TurnTokens | null;
@@ -586,14 +594,18 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       return add({ key, at, kind: "turn", turn: event.payload.turn_id, n: nOf(event.payload.turn_id), mark: { phase: "started", sandboxId: event.payload.sandbox_id, credential } });
     }
     case "turn.ended": {
-      const { turn_id, outcome, cost_usd } = event.payload;
+      const { turn_id, outcome, cost_usd, reason } = event.payload;
       const t = summary(turn_id);
-      if (t) Object.assign(t, { state: OUTCOMES[outcome].state, outcome, costUsd: cost_usd ?? t.costUsd });
+      if (t) Object.assign(t, { state: OUTCOMES[outcome].state, outcome, costUsd: cost_usd ?? t.costUsd }, reason && { reason });
+      if (asksSandboxQuestion(outcome, reason ?? null)) {
+        const { askedAt: _, ...question } = sandboxQuestion(turn_id, { cause: "frozen", plan: view.clock.plan ?? null }, new Date(at));
+        view.reported = { moveId: sandboxAskMoveId(turn_id), question };
+      }
       const metering = turnMetering(t ?? { credential: null, costUsd: cost_usd, tokens: null });
       view.items.forEach((item, i) => {
         if (item.kind === "tool" && item.turn === turn_id && item.status === "running") view.items[i] = { ...item, status: "interrupted", endedAt: at };
       });
-      return add({ key, at, kind: "turn", turn: turn_id, n: nOf(turn_id), mark: { phase: "ended", outcome, text: outcomeText(outcome, view.repo), metering } });
+      return add({ key, at, kind: "turn", turn: turn_id, n: nOf(turn_id), mark: { phase: "ended", outcome, text: outcomeText(outcome, view.repo, reason), metering } });
     }
     case "pr.dispatched": {
       const { turn_id, generation = 1 } = event.payload;
@@ -605,13 +617,16 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
     }
     case "pr.pushing":
       return;
+    case "checkpoint.pushed":
+      return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", text: checkpointText(event.payload) });
     case "pr_retry.requested":
       return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", actor: event.payload.by, text: "asked to retry the PR." });
     case "answer.recorded": {
-      const { question_id, option, text, by, request_id } = event.payload;
-      view.answers[question_id] = { option, text, by, requestId: request_id };
+      const { question_id, option, text, by, request_id, sandbox_plan } = event.payload;
+      const answer = { option, text, by, requestId: request_id, ...(sandbox_plan && { sandboxPlan: sandbox_plan }) };
+      view.answers[question_id] = answer;
       const asked = view.question?.id === question_id ? view.question : null;
-      return add({ key, at, kind: "answer", by, text: asked ? answerText(asked, { option, text }) : text });
+      return add({ key, at, kind: "answer", by, text: asked ? shownAnswerText(asked, answer) : text });
     }
     case "control.requested": {
       const { control_id, kind, text, by, reason } = event.payload;
@@ -696,6 +711,8 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       return add({ key, at, kind: "notice", turn: null, level: "info", text: "The sandbox was released." });
     case "job.archived":
       return add({ key, at, kind: "notice", turn: null, level: "info", text: "The job was archived and left the board." });
+    case "checkpoints.removed":
+      return add({ key, at, kind: "notice", turn: null, level: "info", text: checkpointsRemovedText(event.payload) });
     case "pr.opened": {
       const { turn_id, number, url, evidence } = event.payload;
       view.pr = { number, url };
@@ -794,7 +811,7 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
         return;
       }
       Object.assign(view, attemptReset(), { attempt: record.of + 1, earlier: [...view.earlier, earlierOf(record, attemptModel(view), view.clock)] });
-      return add({ key, at, kind: "attempt", n: record.of + 1, by: record.by, note: record.note, failure: record.failure.cause, outcome: record.failure.outcome, pr: record.pr });
+      return add({ key, at, kind: "attempt", n: record.of + 1, by: record.by, note: record.note, failure: record.failure.cause, outcome: record.failure.outcome, pr: record.pr, ...(record.upgrade && { upgrade: record.upgrade }) });
     }
     case "attempt.retry_requested": {
       const { from, note, by, request_id } = event.payload;
@@ -895,6 +912,18 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       throw new Error(`the timeline has no row for ${(unhandled as { type: string }).type}`);
     }
   }
+}
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function checkpointText({ files, worktrees }: { files: number; worktrees: readonly { files: number }[] }): string {
+  const total = files + worktrees.reduce((sum, w) => sum + w.files, 0);
+  return [`Checkpoint saved · ${plural(total, "file")}`, ...(worktrees.length ? [plural(worktrees.length, "worktree")] : [])].join(" · ");
+}
+
+function checkpointsRemovedText({ deleted, kept }: { deleted: readonly string[]; kept: readonly { branch: string; reason: string }[] }): string {
+  const removed = deleted.length ? `Checkpoint branches removed · ${deleted.length}` : "No checkpoint branch was removed";
+  return kept.length ? `${removed} · ${kept.length} kept: ${kept[0]!.reason}` : removed;
 }
 
 function decisionText(outcome: DecisionRow["outcome"], head: string, why: string | undefined): string {

@@ -1,4 +1,4 @@
-import { ActorId, AttemptNumber, awakeSeconds, CommandId, jobAwake, NO_SANDBOX_CLOCK, controlIdOf, EffectId, jobActions, QuestionId, RepoFullName, TurnId } from "@factory/core";
+import { ActorId, AttemptNumber, awakeSeconds, CommandId, jobAwake, NO_SANDBOX_CLOCK, controlIdOf, EffectId, jobActions, QuestionId, RepoFullName, sandboxAskMoveId, sandboxKeptStoppedMoveId, sandboxQuestionId, TurnId } from "@factory/core";
 import type { FeedEvent } from "@factory/db";
 import { parseLine, PrEvidence } from "@factory/events";
 import { describe, expect, test } from "bun:test";
@@ -741,4 +741,77 @@ describe("the recipe's checks", () => {
     expect(view.checks).toMatchObject({ sha: NEXT, running: true });
     expect(view.items.at(-1)).toMatchObject({ kind: "checks", sha: HEAD });
   });
+});
+
+describe("a sandbox that stopped answering", () => {
+  const stage = (from: string, to: string, cause: string, move_id: string) =>
+    at({ type: "job.stage_changed", payload: { from, to, cause, move_id, at: new Date().toISOString() } } as FeedEvent["event"], "job");
+  const frozen = () => [
+    ...claimed(),
+    at({ type: "sandbox.reserved", payload: { name: "fx-a", plan: "2c-4g" } }, "attempt"),
+    at({ type: "turn.started", payload: { turn_id: TURN, run_id: "trn-1", sandbox_id: "sbx-a" as never, deadline: new Date().toISOString() } }, "attempt"),
+    at({ type: "turn.ended", payload: { turn_id: TURN, outcome: "failed_sandbox", last_seq: 1, cost_usd: null, reason: "frozen" } }, "attempt"),
+    stage("implementing", "waiting", "sandbox", sandboxAskMoveId(TURN)),
+  ];
+  const answered = (option: number, sandbox_plan?: "8c-16g") =>
+    at({ type: "answer.recorded", payload: { question_id: sandboxQuestionId(TURN), option, text: "", by: "user:owner", request_id: crypto.randomUUID(), ...(sandbox_plan && { sandbox_plan }) } }, "job");
+
+  test("ends the turn saying so, and its move to waiting opens the sandbox question on the size the attempt ran on", () => {
+    const view = foldFeed(EMPTY_VIEW, frozen());
+    expect(view.items.find((i) => i.kind === "turn" && i.mark.phase === "ended")).toMatchObject({ mark: { outcome: "failed_sandbox", text: "the sandbox stopped answering" } });
+    expect(latestTurn(view)?.reason).toBe("frozen");
+    expect(openQuestion(view)).toMatchObject({ id: sandboxQuestionId(TURN), source: "factory", options: ["Upgrade and start over", "Keep stopped"], sandbox: { cause: "frozen", plan: "2c-4g" } });
+    expect(view.items.at(-1)).toMatchObject({ kind: "stage", to: "waiting", cause: "sandbox" });
+  });
+
+  test("a sandbox gone for any other reason asks nothing", () => {
+    const view = foldFeed(EMPTY_VIEW, [...claimed(), at({ type: "turn.ended", payload: { turn_id: TURN, outcome: "failed_sandbox", last_seq: 1, cost_usd: null } }, "attempt"), stage("implementing", "failed", "turn_failed", "turn_failed:x")]);
+    expect(view.reported).toBeNull();
+    expect(view.items.find((i) => i.kind === "turn" && i.mark.phase === "ended")).toMatchObject({ mark: { text: "the sandbox is gone" } });
+  });
+
+  test("the answer reads as the choice it made, with the size an upgrade picked or the next one up", () => {
+    const answerRow = (answer: () => FeedEvent) => {
+      const asked = frozen();
+      return foldFeed(EMPTY_VIEW, [...asked, answer()]).items.at(-1);
+    };
+    expect(answerRow(() => answered(0, "8c-16g"))).toMatchObject({ kind: "answer", text: "Upgrade to 8 CPU, 16 GB and start over" });
+    expect(answerRow(() => answered(0))).toMatchObject({ kind: "answer", text: "Upgrade to 4 CPU, 8 GB and start over" });
+    expect(answerRow(() => answered(1))).toMatchObject({ kind: "answer", text: "Keep stopped" });
+    const view = foldFeed(EMPTY_VIEW, [...frozen(), answered(0, "8c-16g")]);
+    expect(view.answers[sandboxQuestionId(TURN)]).toMatchObject({ option: 0, sandboxPlan: "8c-16g" });
+  });
+
+  test("Keep stopped fails the job with the sandbox as its cause", () => {
+    const view = foldFeed(EMPTY_VIEW, [...frozen(), answered(1), stage("waiting", "failed", "sandbox", sandboxKeptStoppedMoveId(sandboxQuestionId(TURN)))]);
+    expect(view.stage).toBe("failed");
+    expect(view.failedBy).toBe("sandbox");
+    expect(openQuestion(view)).toBeNull();
+  });
+
+  test("the attempt an upgrade opened carries the upgrade", () => {
+    const view = foldFeed(EMPTY_VIEW, [
+      ...frozen(),
+      answered(0, "8c-16g"),
+      at({ type: "attempt.started", payload: { retry: {
+        of: AttemptNumber.parse(1), by: "user:owner", request_id: crypto.randomUUID(), note: null,
+        failure: { cause: "sandbox", outcome: "failed_sandbox", at: "2026-11-30T02:00:00.000Z" },
+        pr: null, spendUsd: 0, keepSandboxUntil: "2026-12-03T02:00:00.000Z", upgrade: { from: "2c-4g", to: "8c-16g" },
+      } } }, "attempt"),
+    ]);
+    expect(view.items.at(-1)).toMatchObject({ kind: "attempt", n: 2, failure: "sandbox", upgrade: { from: "2c-4g", to: "8c-16g" } });
+    expect(view.attempt).toBe(2);
+  });
+});
+
+test("a checkpoint is one quiet row that counts the files it saved, worktrees included", () => {
+  const sha = "a".repeat(40);
+  const pushed = (files: number, worktrees: number[]) =>
+    at({ type: "checkpoint.pushed", payload: { turn_id: TURN, branch: "factory/d-abc-wip", sha, tree_sha: sha, files, worktrees: worktrees.map((n, i) => ({ branch: `factory/d-abc-wip-w${i}`, sha, files: n })) } }, "attempt");
+  const view = foldFeed(EMPTY_VIEW, [...claimed(), pushed(12, []), pushed(1, []), pushed(2, [3, 1])]);
+  expect(view.items.slice(-3)).toMatchObject([
+    { kind: "notice", turn: TURN, level: "info", text: "Checkpoint saved · 12 files" },
+    { kind: "notice", turn: TURN, level: "info", text: "Checkpoint saved · 1 file" },
+    { kind: "notice", turn: TURN, level: "info", text: "Checkpoint saved · 6 files · 2 worktrees" },
+  ]);
 });

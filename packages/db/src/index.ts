@@ -10,6 +10,7 @@ export { dispatchFirstPr, dispatchTurn, isLatestTurn, type PrRetryBlock, prRetry
 export { controlIntent, type ControlIntent, type Intent, type IntentRefusal, type IntentResult, type IntentState, questionAnswered, recordIntent, submitIntent } from "./intents";
 export { effectHasResult, failEffect, finishEffect, startEffect } from "./effects";
 export { type JobFact, loadJobProgress, recordJobFact } from "./job-progress";
+export { type CheckpointRemoval, pendingRemovalOf, type PendingRemoval, recordCheckpointsRemoved, unremovedCheckpoints } from "./checkpoint-removal";
 export { reactorFailuresOf, type ReactorFailureRow, recordGaveUp, recordReactorFailure, recordReactorRecovered } from "./reactor-failures";
 export { deliveriesBySource, type DeliveryRecord, type DeliverySource, recordDelivery, recordSourceDelivery, type RecentDelivery, recentDeliveries, type SourceDeliveries } from "./deliveries";
 export { type Beat, type Heartbeats, readGate, readHeartbeats, recordHeartbeat } from "./heartbeats";
@@ -52,7 +53,7 @@ export {
 } from "./mcp";
 export { type MemoryLimitNoteRow, memoryLimitNoteOf, recordMemoryLimitRaised, reservedPlanOf, turnCommandInputs } from "./memory-limit";
 export { type LogEvent, readJob, readStream, streamHead } from "./read";
-export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, repoSandboxPlan, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
+export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, repoSandboxPlan, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, type RepoSandboxPlanResult, seedRepo, setRepoEnabled, setRepoPolicy, setRepoSandboxPlan } from "./repos";
 export { listRepoRecipes, loadPinnedRecipe, loadRepoRecipe, noRecipeReadHolds, recipeHashOf, recordRecipeRead, type RepoRecipe, unreadRecipeRepos } from "./recipes";
 export { deleteRepoSecret, listRepoSecrets, type RepoSecret, type RepoSecretChecksResult, type RepoSecretInfo, type RepoSecretRequest, resealRepoSecrets, saveRepoSecret, setRepoSecretChecks, unsealRepoSecrets } from "./repo-secrets";
 export { loadSetupFacts } from "./setup";
@@ -88,6 +89,7 @@ export {
   unsealConnection,
   writeBackLogin,
 } from "./connections";
+export { type CheckpointFact, checkpointKey, type PushedCheckpoint, recordCheckpoint } from "./checkpoint-pushed";
 export { BASE_BRANCH, loadPrHandoff, type PrHandoff, type PrResult, type PrSettled, type PrState, prStateOf, recordPrHead, recordPrResult, stopRequested, Superseded } from "./pr";
 export { questionOf } from "./question";
 export { needsReseal, type SealingKeys, sealingKeysFrom, seal, unseal } from "./sealed";

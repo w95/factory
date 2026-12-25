@@ -1,6 +1,6 @@
 "use client";
 
-import { ANSWER_TEXT_MAX, type BoardCard, type CardQuestion, dismissibleItemOf, FAILURE_CAUSES, type FailureCause, type InboxItem, type JobActions, jobActions, jobPath, MESSAGE_TEXT_MAX, NOTE_MAX } from "@factory/core";
+import { ANSWER_TEXT_MAX, type BoardCard, type CardQuestion, dismissibleItemOf, type SandboxQuestion, FAILURE_CAUSES, type FailureCause, type InboxItem, type JobActions, jobActions, jobPath, MESSAGE_TEXT_MAX, NOTE_MAX } from "@factory/core";
 import { PR_FAILURE_HINTS, StoredPrFailure } from "@factory/events";
 import { ChevronRightIcon, GitMergeIcon, GitPullRequestIcon, RotateCcwIcon, SendIcon, Undo2Icon } from "lucide-react";
 import { motion, useIsPresent } from "motion/react";
@@ -9,6 +9,7 @@ import { type ReactNode, type Ref, useId, useState } from "react";
 import { AnswerStatus, StopButton } from "@/app/(dashboard)/jobs/[id]/controls";
 import { Who } from "@/components/activity/actor-names";
 import { HandBackButton } from "@/components/job/driver-bar";
+import { useSandboxAnswer } from "@/components/job/sandbox-question";
 import { kindError, useFormAction } from "@/components/kit/use-form-action";
 import { LocalTime } from "@/components/local-time";
 import { useMe } from "@/components/me";
@@ -40,6 +41,7 @@ const isFailureCause = (cause: string | null): cause is FailureCause => (FAILURE
 /** Says what the chip says: a stopped job reads "Stopped" even though stopping interrupted or cancelled its turn. */
 function failedDetail(card: BoardCard): string {
   if (card.stageCause === "stop") return `${FAILURE_TEXT.stop}.`;
+  if (card.stageCause === "sandbox") return `${FAILURE_TEXT.sandbox}, and the job was kept stopped. Retry job starts a new attempt on the repository's sandbox size.`;
   if (card.attention?.kind === "failed") {
     const { setup } = card.attention;
     if (setup) return `The repository's setup failed: ${setup.step}${setup.exitCode === null ? "" : ` (exit ${setup.exitCode})`}. The job page has the details.`;
@@ -329,6 +331,25 @@ function QuestionRequest(props: KindProps & { question: CardQuestion }) {
   return <Frame {...props} body={answer.body} actions={answer.actions} />;
 }
 
+function SandboxQuestionRequest(props: KindProps & { question: CardQuestion; sandbox: SandboxQuestion }) {
+  const { card } = props.item;
+  const answer = useSandboxAnswer({ job: card.id, question: props.question, sandbox: props.sandbox, locked: false, textClass: "rounded-md bg-muted px-3 py-2.5 text-[13px] leading-relaxed", buttonClass: "max-sm:flex-1" });
+  return (
+    <Frame
+      {...props}
+      body={
+        <section aria-label="Question" className="flex flex-col gap-2.5">
+          {answer.body}
+          <div id={answer.statusId} className="text-xs empty:hidden">
+            <AnswerStatus question={props.question} state={answer.state} recorded={undefined} />
+          </div>
+        </section>
+      }
+      actions={answer.actions}
+    />
+  );
+}
+
 function NoPrRequest(props: KindProps) {
   const { card } = props.item;
   return (
@@ -582,6 +603,8 @@ export interface InboxRequestProps {
   ref?: Ref<HTMLDivElement>;
 }
 
+const askedSandbox = (question: CardQuestion): SandboxQuestion | null => question.sandbox ?? null;
+
 const noDrafts: Drafts = { get: () => undefined, set: () => {} };
 
 /** The queue's current item. Its root is the AnimatePresence child, so the card can leave while the next one enters. */
@@ -589,13 +612,18 @@ export function InboxRequest({ ref, reduce = false, drafts = noDrafts, ...rest }
   const props = { ...rest, drafts, reduce };
   const { item } = rest;
   const attention = item.card.attention;
+  const sandbox = attention?.kind === "question" ? askedSandbox(attention) : null;
   // A leaving card is only a picture: it takes no clicks and names nothing, so the next card's controls are the only ones.
   const present = useIsPresent();
   return (
     <motion.div ref={ref} initial="enter" animate="center" exit="exit" aria-hidden={present ? undefined : true} inert={!present} className="group/request" data-request={item.key}>
       {item.kind === "question" ? (
         attention?.kind === "question" ? (
-          <QuestionRequest {...props} question={attention} />
+          sandbox ? (
+            <SandboxQuestionRequest {...props} question={attention} sandbox={sandbox} />
+          ) : (
+            <QuestionRequest {...props} question={attention} />
+          )
         ) : (
           <NoPrRequest {...props} />
         )

@@ -1,6 +1,6 @@
 "use client";
 
-import { ANSWER_TEXT_MAX, answerText, type CardQuestion, JOB_LIMITS, type QuestionId, jobActions, MESSAGE_TEXT_MAX, type No, watchUntil } from "@factory/core";
+import { ANSWER_TEXT_MAX, type CardQuestion, JOB_LIMITS, type QuestionId, jobActions, MESSAGE_TEXT_MAX, type No, type SandboxQuestion, watchUntil } from "@factory/core";
 import { PR_FAILURE_HINTS } from "@factory/events";
 import { CircleDotIcon, GitMergeIcon, MessageCircleQuestionIcon, RotateCcwIcon, SendIcon, SquareIcon, Undo2Icon } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { Who } from "@/components/activity/actor-names";
 import { useUnreachable } from "@/components/job/feed-reach";
 import { Reason } from "@/components/job/reason";
 import { fieldError, kindError, useFormAction } from "@/components/kit/use-form-action";
+import { useSandboxAnswer } from "@/components/job/sandbox-question";
 import { useMe } from "@/components/me";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -25,6 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { type AnswerState, answerQuestion, approveMerge, type ControlFormState, controlJob, type MergeFormState, type RevertFormState, retryPr, retryRevert } from "../../../../jobs/actions";
+import { afterAnswerText, shownAnswerText } from "../../../../live/format";
 import { actsOf, canInterrupt, type GivenAnswer, idleAfterInterrupt, interruptOf, isStopping, type JobView, latestTurn, type MessageRoute, messageRoute, retriablePrTurn } from "../../../../live/timeline";
 
 function RetryPr({ turn }: { turn: string }) {
@@ -67,14 +69,14 @@ export function AnswerStatus({ question, state, recorded }: { question: CardQues
       <p className="flex items-center gap-2 text-muted-foreground" aria-live="polite">
         <Spinner className="size-3.5 shrink-0" />
         <span className="min-w-0 break-words">
-          <Who actor={recorded.by} className="" /> answered: {answerText(question, recorded)}. Starting the answer turn.
+          <Who actor={recorded.by} className="" /> answered: {shownAnswerText(question, recorded)}. {afterAnswerText(question, recorded)}
         </span>
       </p>
     );
   }
   switch (state.kind) {
     case "already_answered":
-      return <p className="text-muted-foreground" aria-live="polite">Already answered by <Who actor={state.answer.by} className="" />: {answerText(question, state.answer)}</p>;
+      return <p className="text-muted-foreground" aria-live="polite">Already answered by <Who actor={state.answer.by} className="" />: {shownAnswerText(question, state.answer)}</p>;
     case "closed":
       return <p className="text-destructive-foreground" aria-live="polite">This question is closed. The job moved on, so no turn was started.</p>;
     case "error":
@@ -176,6 +178,27 @@ export function QuestionCard({ job, question, answered, blocked = null, page }: 
           </Button>
         </div>
       </form>
+    </section>
+  );
+}
+
+/** The factory's sandbox question on the job page: the shared size picker and its two choices, in the question card's frame. */
+export function SandboxQuestionCard({ job, question, sandbox, answered, blocked = null }: { job: string; question: CardQuestion; sandbox: SandboxQuestion; answered: GivenAnswer | undefined; blocked?: No | null }) {
+  const unreachable = useUnreachable();
+  const answer = useSandboxAnswer({ job, question, sandbox, locked: answered !== undefined || blocked !== null || unreachable !== null, textClass: "font-medium" });
+  const done = answered !== undefined || answer.state.kind === "recorded" || answer.state.kind === "already_answered" || answer.state.kind === "closed";
+  return (
+    <section aria-label="Question" className="flex flex-col gap-3 rounded-xl border border-primary/24 bg-primary/5 px-3.5 py-3 text-sm">
+      <div className="flex gap-2">
+        <MessageCircleQuestionIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary-text" />
+        <div className="flex min-w-0 flex-1 flex-col gap-3">{answer.body}</div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div id={answer.statusId} className="text-xs empty:hidden">
+          {blocked && !answered ? <Reason no={blocked} /> : unreachable && !done ? <p className="text-muted-foreground">{unreachable}</p> : <AnswerStatus question={question} state={answer.state} recorded={answered} />}
+        </div>
+        <div className="ms-auto flex flex-wrap gap-2">{answer.actions}</div>
+      </div>
     </section>
   );
 }

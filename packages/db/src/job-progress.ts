@@ -21,6 +21,7 @@ import {
   type Driver,
   JOB_LIMITS,
   type JobId,
+  mayOpenAttempt,
   type JobProgress,
   OUTCOMES,
   type PrRetry,
@@ -30,7 +31,9 @@ import {
   type RetryRecord,
   type RetryRequest,
   RepoFullName,
+  sandboxKeptStoppedMoveId,
   type SandboxId,
+  type SandboxPlan,
   type SandboxSlot,
   settleMoveId,
   factoryEventId,
@@ -85,6 +88,7 @@ import {
 } from "@factory/events";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { openAttempt } from "./attempts";
+import { unremovedCheckpoints } from "./checkpoint-removal";
 import { lastDeliveryAt } from "./deliveries";
 import { sandboxNameOf } from "./jobs";
 import { type PrState, prStateOf } from "./pr";
@@ -126,6 +130,8 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
       let released = false;
       let releaseRequested = false;
       let retry: RetryRequest | null = null;
+      const refusedRetries = new Set<string>();
+      const answeredAt = new Map<QuestionId, { requestId: string; at: Date }>();
       const prRetries: PrRetry[] = [];
       const answers = new Map<QuestionId, Answer>();
       const controls = new Map<ControlId, ControlState>();
@@ -164,10 +170,13 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
           const { from, note, by, request_id } = attemptRetryRequested.payload.parse(fact.payload);
           if (from === attempt) retry = { requestId: request_id, from, note, by, at: fact.createdAt };
         } else if (fact.type === attemptRetryRefused.type) {
-          if (attemptRetryRefused.payload.parse(fact.payload).request_id === retry?.requestId) retry = null;
+          const { request_id } = attemptRetryRefused.payload.parse(fact.payload);
+          refusedRetries.add(request_id);
+          if (request_id === retry?.requestId) retry = null;
         } else if (fact.type === answerRecorded.type) {
-          const { question_id, option, text, by } = answerRecorded.payload.parse(fact.payload);
-          answers.set(question_id, { questionId: question_id, option, text, by });
+          const { question_id, option, text, by, request_id, sandbox_plan } = answerRecorded.payload.parse(fact.payload);
+          answers.set(question_id, { questionId: question_id, option, text, by, ...(sandbox_plan && { sandboxPlan: sandbox_plan }) });
+          answeredAt.set(question_id, { requestId: request_id, at: fact.createdAt });
           driverActed(by, fact.createdAt);
         } else if (fact.type === controlRequested.type) {
           const { control_id, kind, text, reason, by, attempt: of } = controlRequested.payload.parse(fact.payload);
@@ -353,6 +362,9 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
         .from(turnRows)
         .where(eq(turnRows.job, job));
       const live = views.find((t) => t.id === liveId) ?? null;
+      const question = row.stage === "waiting" ? questionOf(row.question) : null;
+      const upgrade = question?.sandbox ? upgradeRetryOf(question.sandbox.plan, answers.get(question.id), answeredAt.get(question.id), attempt) : null;
+      if (upgrade && !refusedRetries.has(upgrade.requestId)) retry = upgrade;
       const recipe = pinned ? await loadPinnedRecipe(tx, pinned) : null;
       // The closure assigns latestHead, which TypeScript cannot see, so it would narrow the variable to its initial null.
       const prHead = latestHead as { sha: string } | null;
@@ -362,7 +374,7 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
         attempt: { n: attempt, version: attemptVersion, sandbox, released, releaseRequested, retryRecord: opened, turns: views, ownedHeads },
         retry,
         live,
-        question: row.stage === "waiting" ? questionOf(row.question) : null,
+        question,
         intents: {
           prRetries: prRetries.filter((r) => turns.has(r.turn)),
           answers: new Map([...answers].filter(([question]) => turns.has(turnOfQuestion(question)))),
@@ -382,10 +394,17 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
         checks: { planned: recipe !== null && planChecks({ recipe, packageJson: null, files: [] }).checks.length > 0, started: checkRuns, finished: checked },
         webhooks: { lastDeliveryAt: await lastDeliveryAt(tx, "github") },
         reactorFailure: reactorFailuresOf(row.reactorFailure).running,
+        checkpoints: { unremoved: row.stage === "merged" || row.stage === "failed" ? await unremovedCheckpoints(tx, job) : null },
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+
+/** A person's upgrade on the sandbox question, read as the retry it asks for: the same one the jobs.retry projection holds. */
+function upgradeRetryOf(from: SandboxPlan | null, answer: Answer | undefined, recorded: { requestId: string; at: Date } | undefined, attempt: AttemptNumber): RetryRequest | null {
+  if (!answer?.sandboxPlan || !recorded) return null;
+  return { requestId: recorded.requestId, from: attempt, note: answer.text.trim() || null, by: answer.by, at: recorded.at, upgrade: { from, to: answer.sandboxPlan } };
 }
 
 async function assessmentsOf(tx: Queryable, ids: readonly TurnId[]): Promise<Map<TurnId, MergeAssessment>> {
@@ -433,7 +452,7 @@ export const mergeRecordedKey = (p: Pick<JobProgress, "job" | "attempt">) => `me
 /** merge.recorded keeps `by` to the event catalog's name length. */
 const MERGED_BY_MAX = 100;
 
-function jobFactEvent(p: JobProgress, fact: Exclude<JobFact, { kind: "job_settled" | "attempt_opened" }>): NewEvent {
+function jobFactEvent(p: JobProgress, fact: Exclude<JobFact, { kind: "job_settled" | "attempt_opened" | "kept_stopped" }>): NewEvent {
   if (fact.kind === "human_merge") {
     const { number, mergedSha, mergedBy } = fact.observation;
     return { type: mergeRecorded, source: "workflows", payload: { attempt: p.attempt.n, number, sha: mergedSha, via: "human", by: mergedBy && (clipText(mergedBy, MERGED_BY_MAX) || null) }, idempotencyKey: mergeRecordedKey(p) };
@@ -441,7 +460,7 @@ function jobFactEvent(p: JobProgress, fact: Exclude<JobFact, { kind: "job_settle
   return jobFact(p, fact);
 }
 
-function jobFact(p: JobProgress, fact: Exclude<JobFact, { kind: "job_settled" | "human_merge" | "attempt_opened" }>): NewEvent {
+function jobFact(p: JobProgress, fact: Exclude<JobFact, { kind: "job_settled" | "human_merge" | "attempt_opened" | "kept_stopped" }>): NewEvent {
   const job = p.job.id;
   switch (fact.kind) {
     case "retry_refused":
@@ -497,11 +516,18 @@ export async function recordJobFact(db: Db, p: JobProgress, fact: JobFact): Prom
         if ((await streamHead(tx, stream)) !== p.job.version) return "conflict";
         const move = { stage: "failed", at: new Date(rows[0]!.now), eventId: settleMoveId(fact.cause, p.job.id, p.attempt.n), branch: p.job.branch } as const;
         if ((await moveStage(tx, p.job.id, move)).outcome === "skip") return "already";
+      } else if (fact.kind === "kept_stopped") {
+        const { rows } = await tx.execute<{ now: Date | string }>(sql`select now() as now from jobs where id = ${p.job.id} for update`);
+        if ((await streamHead(tx, stream)) !== p.job.version) return "conflict";
+        const move = { stage: "failed", at: new Date(rows[0]!.now), eventId: sandboxKeptStoppedMoveId(fact.question), branch: p.job.branch } as const;
+        if ((await moveStage(tx, p.job.id, move)).outcome === "skip") return "already";
       } else if (fact.kind === "attempt_opened") {
         const [row] = await tx.select({ stage: jobs.stage, attempt: jobs.attempt, retry: jobs.retry }).from(jobs).where(eq(jobs.id, p.job.id)).for("update");
         if ((await streamHead(tx, stream)) !== p.job.version) return "conflict";
         const { record } = fact;
-        if (row?.stage !== "failed" || row.attempt !== record.of || row.retry?.requestId !== record.request_id) throw new Error(`${p.job.id} has no open retry ${record.request_id} of failed attempt ${record.of}`);
+        const from = record.upgrade ? "waiting" : "failed";
+        if (row?.stage !== from || row.attempt !== record.of || row.retry?.requestId !== record.request_id) throw new Error(`${p.job.id} has no open retry ${record.request_id} of ${from} attempt ${record.of}`);
+        if (!mayOpenAttempt(record.of, { upgrade: record.upgrade !== undefined })) throw new Error(`${p.job.id} has had attempt ${record.of}, the most it may have`);
         return (await openAttempt(tx, p.job.id, AttemptNumber.parse(record.of + 1), record, "workflows")) === "already" ? "already" : "recorded";
       } else {
         const [row] = await insertEvents(tx, stream, [jobFactEvent(p, fact)], { expectedVersion: p.job.version });

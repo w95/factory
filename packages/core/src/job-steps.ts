@@ -10,8 +10,9 @@ import { clipText, type FailedCheck, fingerprintOf, hashOf, type PrObservation, 
 import { factoryEventId, type Stage, type StoredCause } from "./stages";
 import type { RunStatus } from "./dispatch";
 import { type AttemptBrief, type CiEvidence, composeStartPrompt, composeTurnPrompt, EVIDENCE_MAX, type ReviewEvidence, reviewEvidenceOf, type TurnOrigin } from "./prompts";
-import type { Answer, Question, QuestionId } from "./questions";
+import { type Answer, type Question, type QuestionId, sandboxDecisionOf } from "./questions";
 import { briefOf, failureText, isFailureCause, MAX_ATTEMPTS, type RetryRecord, retryRecordOf, type RetryRequest } from "./retry";
+import type { SandboxPlan } from "./sandbox-plan";
 import { type ExternalSource, sourceRefOf } from "./source-ref";
 import { causeKey, controlOf, type SandboxSlot, type TurnCause, type TurnKind, type TurnOutcome, type TurnState } from "./turns";
 import { type Driver, driverOf, originOf } from "./takeover";
@@ -226,7 +227,26 @@ export interface JobProgress {
   webhooks: { lastDeliveryAt: Date | null };
   /** The current attempt's running reactor failure, until a run that reaches a wait records reactor.recovered. A give-up is not here. */
   reactorFailure: ReactorFailure | null;
+  /** Loaded only for a merged or failed job, the stages that remove or keep the -wip branches. */
+  checkpoints: { unremoved: UnremovedCheckpoints | null };
 }
+
+/**
+ * The job's checkpoint.pushed facts, of any attempt, since its newest checkpoints.removed. `through`: the newest one's seq,
+ * which keys the removal that covers them; `branches`: every -wip branch they pushed.
+ */
+export interface UnremovedCheckpoints {
+  through: number;
+  at: Date;
+  branches: readonly string[];
+}
+
+/**
+ * The reactor tries a failed removal of the -wip branches again every `retryMs`, and past `giveUpMs` from when it was due
+ * records the branches kept, so a GitHub outage never keeps a settled job awake. Retention gives a removal `pruneGraceMs`
+ * past a job's prune time, then prunes it and leaves its branches.
+ */
+export const CHECKPOINT_REMOVAL = { retryMs: 5 * 60_000, giveUpMs: 60 * 60_000, pruneGraceMs: 24 * 3_600_000 } as const;
 
 export interface RunMemory {
   triedRetries: ReadonlySet<string>;
@@ -246,6 +266,10 @@ export interface RunMemory {
   githubGets: number;
   evidence: EvidenceRead | null;
   main: MainRead | null;
+  /** Upgrade requests whose size this run already saved on the repo, by request id. */
+  repoPlans: ReadonlySet<string>;
+  /** This run's removal of the -wip branches failed, so the next try waits for a later run. */
+  checkpointRemoval: { failed: string } | null;
   runId: string;
 }
 
@@ -269,6 +293,8 @@ export const freshRunMemory = (runId = "local"): RunMemory => ({
   githubGets: 0,
   evidence: null,
   main: null,
+  repoPlans: new Set(),
+  checkpointRemoval: null,
   runId,
 });
 
@@ -317,6 +343,10 @@ export type JobStep =
    */
   | { kind: "end_lost_command"; command: CommandId; sandboxId: SandboxId | null; deadline: "terminate" | "leave" | null }
   | { kind: "start_checks"; sha: string }
+  /** A person's upgrade on the sandbox question saves the picked size on the repo before the new attempt opens. */
+  | { kind: "set_repo_plan"; plan: SandboxPlan; requestId: string; by: string }
+  /** `giveUpAt`: a removal that still fails then records every branch kept instead of trying again. */
+  | { kind: "remove_checkpoints"; cause: CheckpointRemovalCause; through: number; branches: readonly string[]; giveUpAt: Date }
   | { kind: "record"; fact: ReactorFact }
   /** `slot`: some decider waits for a slot, so the job queues for one as a follow-up whatever wait comes first. */
   | { kind: "wait"; until: Date | null; on: WaitReason; handover?: string; slot?: true };
@@ -331,9 +361,13 @@ export type ReactorFact =
   | { kind: "attempt_opened"; record: RetryRecord }
   | { kind: "retry_refused"; requestId: string; reason: RetryRefusal; detail: string }
   | { kind: "command_ended"; command: CommandId; outcome: "refused" }
-  | { kind: "checks_lost"; sha: string; status: RunStatus };
+  | { kind: "checks_lost"; sha: string; status: RunStatus }
+  /** The sandbox question ends without a new attempt: Keep stopped, or an upgrade the reactor could not start. */
+  | { kind: "kept_stopped"; question: QuestionId };
 
 export type RetryRefusal = "pr_not_owned" | "close_refused" | "close_failed";
+
+export type CheckpointRemovalCause = "merged" | "stopped";
 
 type Wait = Extract<JobStep, { kind: "wait" }>;
 
@@ -345,11 +379,14 @@ const hasStartedTurn = (p: JobProgress) => p.live !== null && (p.live.state === 
 export function decideRelease(p: JobProgress, _reads: RunMemory, now: Date): JobStep | null {
   const { sandbox, released } = p.attempt;
   if (hasStartedTurn(p) || p.commands.open || released || sandbox.state !== "attached") return null;
-  if (p.job.stage === "merged" || p.attempt.releaseRequested) return { kind: "release", sandboxId: sandbox.sandboxId };
+  if (p.job.stage === "merged" || p.attempt.releaseRequested || waitsOnFrozenSandbox(p)) return { kind: "release", sandboxId: sandbox.sandboxId };
   if (p.job.stage !== "failed") return null;
   const until = new Date(p.job.stageAt.getTime() + p.policy.keptSandboxMs);
   return now < until ? wait(until, "kept_sandbox") : { kind: "release", sandboxId: sandbox.sandboxId };
 }
+
+/** A frozen sandbox bills while the job waits for the person, and nothing can use it again, so it goes at once. */
+const waitsOnFrozenSandbox = (p: JobProgress) => p.job.stage === "waiting" && p.question?.sandbox?.cause === "frozen";
 
 const isTerminal = (p: JobProgress) => p.job.stage === "failed" || p.job.stage === "merged";
 
@@ -385,9 +422,14 @@ export function decidePrRetry(p: JobProgress, reads: RunMemory, _now: Date): Job
 
 export function decideRetry(p: JobProgress, reads: RunMemory, now: Date): JobStep | null {
   const request = p.retry;
-  if (!request || p.job.stage !== "failed") return null;
+  if (!request || p.job.stage !== (request.upgrade ? "waiting" : "failed")) return null;
   if (hasStartedTurn(p)) return wait(later(now, JOB_LIMITS.pendingTurnPollMs), "turn");
   if (p.commands.open) return wait(later(now, COMMAND_POLL_MS), "command");
+  if (request.upgrade) {
+    if (!reads.repoPlans.has(request.requestId)) return { kind: "set_repo_plan", plan: request.upgrade.to, requestId: request.requestId, by: request.by };
+    // decideRelease terminates the frozen sandbox first: the new attempt never starts beside it.
+    if (liveSandbox(p)) return null;
+  }
   const pushing = waitForInFlightPr(p, request.at, reads, now);
   if (pushing) return pushing;
   const refuse = (reason: RetryRefusal, detail: string): JobStep => ({ kind: "record", fact: { kind: "retry_refused", requestId: request.requestId, reason, detail: clipText(detail, RETRY_DETAIL_MAX) } });
@@ -472,9 +514,22 @@ export function decideStart(p: JobProgress, _reads: RunMemory, now: Date): JobSt
   return { kind: "request_turn", kindOf: "start", cause: { kind: "start" }, prompt: composeStartPrompt(p.job, attemptBriefOf(p)), move: null };
 }
 
+/**
+ * The answered sandbox question. An upgrade is decideRetry's, through the retry it opens; this ends the question every
+ * other way: Keep stopped, or an upgrade whose retry the reactor refused, fails the job with cause sandbox.
+ */
+export function decideSandboxAnswer(p: JobProgress, _reads: RunMemory, _now: Date): JobStep | null {
+  const question = p.job.stage === "waiting" ? p.question : null;
+  if (!question?.sandbox || hasStartedTurn(p)) return null;
+  const answer = p.intents.answers.get(question.id);
+  if (!answer) return wait(null, "answer");
+  if (sandboxDecisionOf(question.sandbox, answer).kind === "upgrade" && p.retry?.upgrade) return null;
+  return { kind: "record", fact: { kind: "kept_stopped", question: question.id } };
+}
+
 export function decideQuestion(p: JobProgress, _reads: RunMemory, now: Date): JobStep | null {
   const question = p.job.stage === "waiting" ? p.question : null;
-  if (!question || hasStartedTurn(p)) return null;
+  if (!question || question.sandbox || hasStartedTurn(p)) return null;
   const answer = p.intents.answers.get(question.id);
   if (!answer) return wait(null, "answer");
   if (p.capacity === "full") return wait(new Date(now.getTime() + JOB_LIMITS.slotPollMs), "slot");
@@ -1139,6 +1194,25 @@ export function decideChecks(p: JobProgress, reads: RunMemory, now: Date): JobSt
   return RUN_IS_OVER[status] ? { kind: "record", fact: { kind: "checks_lost", sha: head, status } } : wait(later(now, JOB_LIMITS.checksPollMs), "checks");
 }
 
+/** A stop removes the -wip branches; a failed job keeps them, whatever failed it, a Keep stopped answer or a PR closed on GitHub included. */
+function removalCauseOf(p: JobProgress): CheckpointRemovalCause | null {
+  if (p.job.stage === "merged") return "merged";
+  return p.job.stage === "failed" && p.job.stageCause === "stop" ? "stopped" : null;
+}
+
+/**
+ * Last of the deciders, so removing the -wip branches never waits ahead of a release, a settle or a watch. A live turn
+ * may still push a checkpoint, so the removal waits for it to end.
+ */
+export function decideCheckpoints(p: JobProgress, reads: RunMemory, now: Date): JobStep | null {
+  const unremoved = p.checkpoints.unremoved;
+  const cause = removalCauseOf(p);
+  if (!unremoved || !cause || hasStartedTurn(p)) return null;
+  if (reads.checkpointRemoval) return wait(later(now, CHECKPOINT_REMOVAL.retryMs), "effect");
+  const dueAt = Math.max(p.job.stageAt.getTime(), unremoved.at.getTime());
+  return { kind: "remove_checkpoints", cause, through: unremoved.through, branches: unremoved.branches, giveUpAt: new Date(dueAt + CHECKPOINT_REMOVAL.giveUpMs) };
+}
+
 type Decide = (p: JobProgress, reads: RunMemory, now: Date) => JobStep | null;
 
 export interface Decider {
@@ -1156,6 +1230,7 @@ export const DECIDERS: readonly Decider[] = [
   { name: "decidePrRetry", decide: decidePrRetry },
   { name: "decideSettle", decide: decideSettle },
   { name: "decideChecks", decide: decideChecks },
+  { name: "decideSandboxAnswer", decide: decideSandboxAnswer },
   { name: "decideRetry", decide: decideRetry },
   { name: "decideQuestion", decide: decideQuestion },
   { name: "decideStart", decide: decideStart },
@@ -1164,6 +1239,7 @@ export const DECIDERS: readonly Decider[] = [
   { name: "decideEffects", decide: decideEffects, held: decideHumanEffects },
   { name: "decideSourceNotes", decide: decideSourceNotes },
   { name: "decideWatchStep", decide: decideWatchStep },
+  { name: "decideCheckpoints", decide: decideCheckpoints },
 ];
 
 export function nextJobStep(p: JobProgress, reads: RunMemory, now: Date): JobStep {

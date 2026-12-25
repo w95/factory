@@ -19,7 +19,7 @@ import {
 } from "@factory/db";
 import { authSecretValues, driverHost, type DriverHostOptions, fingerprintOf, type HandedSecret } from "@factory/driver/host";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type AppCredentials, cloneAccess, gitHubApp, GitHubError, gitHubFetch, prReader, type PrReader, pullRequests, RATE_LIMIT_RETRY, type RetryPolicy, type Secret } from "@factory/github";
+import { type AppCredentials, checkpoints, type Checkpoints, cloneAccess, gitHubApp, GitHubError, gitHubFetch, prReader, type PrReader, pullRequests, RATE_LIMIT_RETRY, type RetryPolicy, type Secret } from "@factory/github";
 import { linearEndpoint } from "@factory/sources/link";
 import { linearConnection, sourceLinks } from "./sources/links";
 import { baseProvision, type NetworkPolicy, renderSandboxApi, renderTasks, resolveSandboxGroupId, resolveWorkspaceId, SandboxClient, webServiceUrl, workflowSlug } from "@factory/sandbox";
@@ -28,6 +28,7 @@ import type { CommandCrashHook } from "./command/crash";
 import type { CommandDeps } from "./command/run-command";
 import type { JobCrashHook } from "./job/crash";
 import type { JobDeps } from "./job/deps";
+import type { CheckpointRemoverOf } from "./job/checkpoints";
 import type { LoginDeps } from "./connect/login";
 import type { ConfigureWebhookDeps } from "./ops/configure-webhook";
 import type { RetentionDeps } from "./ops/retention";
@@ -140,11 +141,28 @@ export async function readerOf(db: Db, env: Env, retry: RetryPolicy = RATE_LIMIT
   return credentials ? prReader(credentials, gitHubFetch(env), retry) : null;
 }
 
+/** Removing the -wip branches pushes no content, so it needs no turn's secrets. */
+export const checkpointRemoverOf =
+  (db: Db, env: Env): CheckpointRemoverOf =>
+  async () => {
+    const credentials = await gitHubAppCredentials(db, sealingKeysFrom(env));
+    return credentials ? checkpoints(gitHubApp(credentials), fetch) : null;
+  };
+
 export interface RunOptions {
   crash: CrashHook;
   workspace?: WorkspaceSource["mode"];
   /** How long to wait for the schema; `schemaWaitMs` of the task this run serves. */
   schemaWaitMs?: number;
+}
+
+/** The PR push's secrets gate the checkpoint push too, so a checkpoint never carries what the PR would refuse. */
+export function checkpointsOf(db: Db, env: Env): (turn: TurnId, handed: readonly HandedSecret[]) => Promise<Checkpoints | null> {
+  return async (turn, handed) => {
+    const keys = sealingKeysFrom(env);
+    const credentials = await gitHubAppCredentials(db, keys);
+    return credentials ? checkpoints(gitHubApp(credentials), fetch, { secrets: await jobPrSecrets(db, keys, turn, handed) }) : null;
+  };
 }
 
 async function turnDepsOf(db: Db, sandboxes: SandboxClient, tasks: TaskStarter, publicUrl: string, { crash, workspace = "clone" }: RunOptions, env: Env): Promise<TurnDeps> {
@@ -162,6 +180,7 @@ async function turnDepsOf(db: Db, sandboxes: SandboxClient, tasks: TaskStarter, 
     llm: { baseUrl, tokenFor: (turn) => llmTurnToken(sealingKeys, turn), openCallWaitMs: LLM_SETTLE_MS },
     mcp: { baseUrl: mcpBaseUrl(publicUrl), tokenFor: (turn) => mcpTurnToken(sealingKeys, turn), servers: (turn) => mcpServersOfTurn(db, turn) },
     connections: connectionStore(db, sealingKeys),
+    ...(workspace === "clone" && { checkpoints: checkpointsOf(db, env) }),
     repoSecrets: (repo) => unsealRepoSecrets(db, sealingKeys, repo),
     driver: {},
     workspace: { rootInSandbox: "/workspace", user: "runner" },
@@ -225,6 +244,8 @@ export interface JobWiring extends SandboxWiring {
   prReader: () => Promise<PrReader | null>;
   /** Absent in local dev, where only `FACTORY_PUBLIC_URL` names the dashboard. */
   publicUrl?: () => Promise<string | null>;
+  /** Defaults to the GitHub App's; local dev passes its stand-in. */
+  checkpoints?: CheckpointRemoverOf;
 }
 
 export async function jobDepsOf(wiring: JobWiring, runId: string, crash: JobCrashHook, env: Env): Promise<JobDeps> {
@@ -245,6 +266,7 @@ export async function jobDepsOf(wiring: JobWiring, runId: string, crash: JobCras
       await runTurn(await wiring.turnDeps(), turn, { runId: `advanceJob:${turn}`, last: false });
     },
     prReader,
+    checkpoints: wiring.checkpoints ?? checkpointRemoverOf(wiring.db, env),
     links: sourceLinks(wiring.db, { github: prReader, linear: () => linearConnection(wiring.db, sealingKeysFrom(env), { endpoint: linearEndpoint(env) }) }),
     publicUrl: wiring.publicUrl ?? (async () => env.FACTORY_PUBLIC_URL ?? null),
     crash,
@@ -413,7 +435,7 @@ export async function withRetentionDeps<T>(run: (deps: RetentionDeps) => Promise
   const policy = retentionPolicy(env);
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("retention"));
   try {
-    return await run({ db: database.db, policy, log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "retention", msg, ...fields })) });
+    return await run({ db: database.db, policy, checkpoints: checkpointRemoverOf(database.db, env), log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "retention", msg, ...fields })) });
   } finally {
     await database.end();
   }

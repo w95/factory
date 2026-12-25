@@ -1,6 +1,6 @@
-import { actorOf, agentQuestionId, AttemptNumber, controlKindOf, DEFAULT_SETTINGS, type Effect, githubActor, type GithubRef, type JobId, jobIdOf, MAX_ATTEMPTS, noteEffectId, RepoFullName, reportMoveId, type RunStatus, SandboxId, settleMoveId, SnapshotId, type SourceRef, type TaskStarter } from "@factory/core";
-import { appendTurnLines, claimJob, createDatabase, type Database, finishEffect, loadJobProgress, loadTurnProgress, moveStage, readStream, recordIntent, recordJobFact, recordTurnFact, schema, seedRepo, startEffect, type TurnFact } from "@factory/db";
-import type { ParsedLine } from "@factory/events";
+import { actorOf, agentQuestionId, AttemptNumber, controlKindOf, DEFAULT_SETTINGS, type Effect, githubActor, type GithubRef, type JobId, jobIdOf, MAX_ATTEMPTS, noteEffectId, RepoFullName, reportMoveId, type RunStatus, SANDBOX_UNCLEAR_TEXT, SandboxId, sandboxAskMoveId, sandboxQuestionId, settleMoveId, SnapshotId, type SourceRef, type TaskStarter } from "@factory/core";
+import { appendTurnLines, claimJob, createDatabase, type Database, finishEffect, insertEvents, loadJobProgress, loadTurnProgress, moveStage, readStream, recordIntent, recordJobFact, recordTurnFact, schema, seedRepo, startEffect, type TurnFact } from "@factory/db";
+import { type ParsedLine, turnEnded } from "@factory/events";
 import { migrate } from "@factory/db/migrate";
 import { prReader } from "@factory/github";
 import { describeDb, FakeGitHub, type FakeRepoRole, freshDatabase, type TestDatabase } from "@factory/testing";
@@ -306,6 +306,42 @@ describeDb("ingest a GitHub issue", () => {
     github.setRole(repo, alice.login, "write");
     expect(await ingest(deps(), reply(w.ref, "1", new Date(w.askedAt.getTime() - 60_000)))).toEqual({ kind: "dropped", why: "stale_reply" });
     expect(await answers(w.job)).toEqual([]);
+  });
+
+  /** A job whose first turn froze its sandbox, reserved before plans, so it waits on the sandbox question at Render's default size. */
+  async function frozen(number: number) {
+    const r = await running(number);
+    const askedAt = await pg.db.transaction(async (tx) => {
+      const [ended] = await insertEvents(tx, `attempt:${r.job}#1`, [{ type: turnEnded, source: "workflows", payload: { turn_id: r.turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: null, reason: "frozen" } }]);
+      await moveStage(tx, r.job, { stage: "waiting", at: ended!.createdAt, eventId: sandboxAskMoveId(r.turn) });
+      return ended!.createdAt;
+    });
+    return { ...r, question: sandboxQuestionId(r.turn), askedAt };
+  }
+  const sandboxAnswers = async (job: string) => (await readStream(pg.db, `job:${job}`)).filter((e) => e.type === "answer.recorded").map((e) => e.payload);
+
+  test("a reply of upgrade to the sandbox question upgrades to the next size up, and a named size must be larger", async () => {
+    const w = await frozen(260);
+    github.setRole(repo, alice.login, "write");
+    const later = new Date(w.askedAt.getTime() + 60_000);
+    expect(await ingest(deps(), reply(w.ref, "Upgrade please", later))).toMatchObject({ kind: "intent", state: { ok: true } });
+    expect(await sandboxAnswers(w.job)).toEqual([expect.objectContaining({ question_id: w.question, option: 0, sandbox_plan: "2c-4g" })]);
+
+    const named = await frozen(261);
+    expect(await ingest(deps(), reply(named.ref, "upgrade to 8c-16g", new Date(named.askedAt.getTime() + 60_000)))).toMatchObject({ kind: "intent", state: { ok: true } });
+    expect(await sandboxAnswers(named.job)).toEqual([expect.objectContaining({ option: 0, sandbox_plan: "8c-16g" })]);
+  });
+
+  test("a reply that names no larger size, or picks neither option, is told why on the thread and leaves the question open", async () => {
+    const w = await frozen(262);
+    github.setRole(repo, alice.login, "write");
+    const at = (minutes: number) => new Date(w.askedAt.getTime() + minutes * 60_000);
+    expect(await ingest(deps(), reply(w.ref, "upgrade 1c-2g", at(1)))).toEqual({ kind: "dropped", why: "sandbox_refused" });
+    expect(await ingest(deps(), reply(w.ref, "not sure yet", at(2)))).toEqual({ kind: "dropped", why: "sandbox_unclear" });
+    expect(commentsOn(262).map((c) => c.body)).toEqual([expect.stringContaining("1c-2g is not larger than the sandbox's 1 CPU, 2 GB, Render's default size."), expect.stringContaining(SANDBOX_UNCLEAR_TEXT)]);
+    expect(await sandboxAnswers(w.job)).toEqual([]);
+    expect(await ingest(deps(), reply(w.ref, "2", at(3))), "the question is still open").toMatchObject({ kind: "intent", state: { ok: true } });
+    expect(await sandboxAnswers(w.job)).toEqual([expect.objectContaining({ option: 1 })]);
   });
 
   test("an answer from the dashboard wins over a later reply on the issue", async () => {

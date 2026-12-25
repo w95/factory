@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/projections.ts@21ce196
-import { foldReactorFailure, agentQuestionId, supersededHead, type AttemptNumber, attemptOfMergeId, canTurnTransition, endsHold, mergeEffectId, type LoopRounds, NO_ROUNDS, factoryQuestionId, JobId, OUTCOMES, reportPlace, sourceOf, summarize, TurnId, type TurnState } from "@factory/core";
+import { asksSandboxQuestion, foldReactorFailure, agentQuestionId, sandboxQuestion, supersededHead, type AttemptNumber, attemptOfMergeId, canTurnTransition, endsHold, mergeEffectId, type LoopRounds, NO_ROUNDS, factoryQuestionId, JobId, OUTCOMES, reportPlace, sourceOf, summarize, TurnId, type TurnState } from "@factory/core";
 import {
   agentUsage,
   driverFinished,
@@ -47,9 +47,9 @@ import {
   turnStarted,
   workspacePrepared,
 } from "@factory/events";
-import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
 import type { Db, Tx } from "./pool";
-import { type QuestionRow, questionRow } from "./question";
+import { questionOf, type QuestionRow, questionRow } from "./question";
 import { memoryLimitNoteRow } from "./memory-limit";
 import { reactorFailureOfPayload, reactorFailureRow, reactorFailuresOf } from "./reactor-failures";
 import { EVENT_COLUMNS, type LogEvent } from "./read";
@@ -185,8 +185,31 @@ const jobsProjection: Projection = {
         return;
       }
       case answerRecorded.type: {
-        const { by } = answerRecorded.payload.parse(event.payload);
-        await tx.update(jobs).set({ driverActiveAt: latest(event.createdAt) }).where(and(eq(jobs.id, JobId.parse(event.job)), eq(jobs.driver, by)));
+        const { by, question_id, text, request_id, sandbox_plan } = answerRecorded.payload.parse(event.payload);
+        const job = JobId.parse(event.job);
+        await tx.update(jobs).set({ driverActiveAt: latest(event.createdAt) }).where(and(eq(jobs.id, job), eq(jobs.driver, by)));
+        if (sandbox_plan === undefined) return;
+        // An upgrade is a retry the person asked for from waiting: decideRetry and openAttempt read it as one.
+        const [row] = await tx.select({ attempt: jobs.attempt, question: jobs.question }).from(jobs).where(and(eq(jobs.id, job), sql`${jobs.question}->>'id' = ${question_id}`));
+        const asked = row ? questionOf(row.question)?.sandbox : undefined;
+        if (!row || !asked) return;
+        const retry = { requestId: request_id, from: row.attempt, note: text.trim() || null, by, upgrade: { from: asked.plan, to: sandbox_plan } };
+        await tx.update(jobs).set({ retry }).where(ofCurrentAttempt(job, row.attempt as AttemptNumber));
+        return;
+      }
+      case turnEnded.type: {
+        const { turn_id, outcome, reason } = turnEnded.payload.parse(event.payload);
+        if (!asksSandboxQuestion(outcome, reason)) return;
+        const { job, attempt } = attemptKey(event);
+        // Reads only events before this one, so db:rebuild folds it the same way.
+        const [reserved] = await tx
+          .select({ payload: events.payload })
+          .from(events)
+          .where(and(eq(events.stream, event.stream), eq(events.type, sandboxReserved.type), lt(events.streamVersion, event.streamVersion)))
+          .orderBy(desc(events.streamVersion))
+          .limit(1);
+        const plan = reserved ? (sandboxReserved.payload.parse(reserved.payload).plan ?? null) : null;
+        await tx.update(jobs).set({ question: questionRow(sandboxQuestion(turn_id, { cause: "frozen", plan }, event.createdAt)) }).where(ofCurrentAttempt(job, attempt));
         return;
       }
       case commandRequested.type: {

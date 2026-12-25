@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canTransition, CAUSES, causeOf, decideStage, FACTORY_CAUSES, factoryEventId, RETIRED_CAUSES, reportMoveId, retryMoveId, type Cause, type Stage, STAGES, STAGE_TRANSITIONS, StoredCause } from "./stages";
+import { canTransition, CAUSES, causeOf, decideStage, FACTORY_CAUSES, factoryEventId, RETIRED_CAUSES, reportMoveId, retryMoveId, sandboxAskMoveId, sandboxKeptStoppedMoveId, type Cause, type Stage, STAGES, STAGE_TRANSITIONS, StoredCause } from "./stages";
 
 const WORKING: Stage[] = ["queued", "triage", "investigating", "implementing", "verifying"];
 const NON_TERMINAL = STAGES.filter((stage) => stage !== "merged" && stage !== "failed");
@@ -32,7 +32,10 @@ const allowed: [Stage, Stage, Cause][] = [
   ["waiting", "triage", "report"],
   ["failed", "merged", "merged"],
   ["failed", "queued", "retry"],
+  ["waiting", "queued", "retry"],
+  ["waiting", "failed", "sandbox"],
   ...WORKING.flatMap((from): [Stage, Stage, Cause][] => [
+    [from, "waiting", "sandbox"],
     [from, "failed", "turn_failed"],
     [from, "failed", "stop"],
     [from, "merged", "merged"],
@@ -60,6 +63,10 @@ const forbidden: [Stage, Stage, Cause][] = [
   ...STAGES.filter((s) => s !== "implementing").map((to): [Stage, Stage, Cause] => ["pr", to, "ci_failed"]),
   ["pr", "failed", "conflict"],
   ["waiting", "failed", "turn_failed"],
+  ["pr", "waiting", "sandbox"],
+  ["waiting", "waiting", "sandbox"],
+  ["waiting", "queued", "sandbox"],
+  ...WORKING.flatMap((from) => STAGES.filter((to) => to !== "waiting").map((to): [Stage, Stage, Cause] => [from, to, "sandbox"])),
   ["pr", "failed", "turn_failed"],
   ...WORKING.flatMap((from) => STAGES.filter((to) => to !== "failed").map((to): [Stage, Stage, Cause] => [from, to, "turn_failed"])),
   ["failed", "failed", "closed"],
@@ -77,11 +84,21 @@ describe("STAGE_TRANSITIONS", () => {
     expect(canTransition(from, to, cause)).toBe(false);
   });
 
-  test("failed → queued is accepted only for cause retry, and retry moves nothing else", () => {
+  test("failed → queued is accepted only for cause retry, and retry opens an attempt only from failed or a sandbox question's waiting", () => {
     expect(CAUSES.filter((cause) => canTransition("failed", "queued", cause))).toEqual(["retry"]);
-    for (const from of STAGES) for (const to of STAGES) expect(canTransition(from, to, "retry"), `${from} -> ${to}`).toBe(from === "failed" && to === "queued");
+    for (const from of STAGES) for (const to of STAGES) expect(canTransition(from, to, "retry"), `${from} -> ${to}`).toBe((from === "failed" || from === "waiting") && to === "queued");
     const failed = { key: "FAC-7", stage: "failed" as Stage, stageAt: new Date(1_000), attempt: 2, stageEventId: "turn_failed:turn_a" };
     expect(decideStage(failed, { stage: "queued", at: new Date(2_000), eventId: retryMoveId("linear:FAC-7", 2), branch: "factory/FAC-7-a2" })).toEqual({ outcome: "apply", cause: "retry" });
+  });
+
+  test("a frozen sandbox asks from a working stage, and the answer either stops the job or opens a new attempt", () => {
+    for (const from of STAGES) for (const to of STAGES) expect(canTransition(from, to, "sandbox"), `${from} -> ${to}`).toBe((WORKING.includes(from) && to === "waiting") || (from === "waiting" && to === "failed"));
+    const working = { key: "FAC-7", stage: "implementing" as Stage, stageAt: new Date(1_000), attempt: 1, stageEventId: "report:turn_a:3" };
+    expect(decideStage(working, { stage: "waiting", at: new Date(2_000), eventId: sandboxAskMoveId("turn_a"), branch: "factory/FAC-7" })).toEqual({ outcome: "apply", cause: "sandbox" });
+    const asked = { ...working, stage: "waiting" as Stage, stageEventId: sandboxAskMoveId("turn_a") };
+    expect(decideStage(asked, { stage: "failed", at: new Date(3_000), eventId: sandboxKeptStoppedMoveId("q:turn_a:sandbox") })).toEqual({ outcome: "apply", cause: "sandbox" });
+    expect(decideStage({ ...asked, attempt: 2 }, { stage: "queued", at: new Date(3_000), eventId: retryMoveId("FAC-7", 2), branch: "factory/FAC-7-a2" })).toEqual({ outcome: "apply", cause: "retry" });
+    expect(sandboxAskMoveId("turn_a")).not.toBe(sandboxKeptStoppedMoveId("q:turn_a:sandbox"));
   });
 
   test("V1's budget cause is gone", () => {

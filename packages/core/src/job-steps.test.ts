@@ -8,10 +8,10 @@ import { COMMAND_POLL_MS, COMMAND_STOP_DEADLINE_MS, CommandId, type OpenCommand 
 import { originOf } from "./takeover";
 import type { MainObservation } from "./watch";
 import type { RunStatus } from "./dispatch";
-import { agentQuestionId, factoryQuestionId, type Question } from "./questions";
+import { agentQuestionId, type Answer, factoryQuestionId, type Question, SANDBOX_OPTION, sandboxQuestion } from "./questions";
 import { type BranchPr, type ControlState, decideEffects, decideRetry, loopReasons, STOPPED_MERGE, wantedComment, JOB_LIMITS, type JobProgress, type JobStep, GITHUB_READS, type MergeView, OBSERVE_MAIN_GETS, EFFECT_GETS, MERGEABILITY_POLL, type PrView, type RunMemory, nextJobStep, type TurnView } from "./job-steps";
-import { MAX_ATTEMPTS, RetryRecord } from "./retry";
-import { RETIRED_CAUSES, STAGE_TRANSITIONS, type StoredCause } from "./stages";
+import { MAX_ATTEMPTS, RetryRecord, retryRecordOf } from "./retry";
+import { RETIRED_CAUSES, sandboxAskMoveId, sandboxKeptStoppedMoveId, STAGE_TRANSITIONS, type StoredCause } from "./stages";
 import { closeEffectId, commentEffectId, type Effect, EffectId, EFFECT_RETRY, type EffectResult, type EffectView, markOf, mergeEffectId, noteEffectId, type SourceNote, commentOf } from "./effects";
 import { BUGBOT_LATE, BUGBOT_PENDING, BUGBOT_WAIT_MS, CHECKS_TIMEOUT_MS, DEFAULT_NO_CI_GRACE_MS, FOREIGN_HEAD, mergeGate } from "./merge-decision";
 import { reviewEvidenceOf, steerPrompt, untrusted } from "./prompts";
@@ -1379,6 +1379,13 @@ describe("decideSourceNotes", () => {
     expect(decideRetry(failed, fresh, now)).toMatchObject({ kind: "record", fact: { kind: "attempt_opened" } });
   });
 
+  test("the retry record of an upgrade carries the size change, and a plain retry carries none", () => {
+    const request = { requestId: "11111111-1111-4111-8111-111111111111", from: AttemptNumber.parse(1), note: null, by: "user:owner", at: stageAt };
+    const asked = sourced({ job: { stage: "waiting", stageCause: "sandbox" }, attempt: { turns: [turn({ state: "failed", outcome: "failed_sandbox", pr: "none" })] }, retry: { ...request, upgrade: { from: "2c-4g", to: "4c-8g" } } });
+    expect(retryRecordOf(asked, null)).toMatchObject({ failure: { cause: "sandbox", outcome: "failed_sandbox" }, upgrade: { from: "2c-4g", to: "4c-8g" } });
+    expect(retryRecordOf({ ...asked, retry: request }, null)).not.toHaveProperty("upgrade");
+  });
+
   test("a note on a job a person drives is still performed", () => {
     const held = sourced({ driver: { by: ActorId.parse("user:alice"), since: stageAt, lastActiveAt: stageAt } });
     expect(noteOf(nextJobStep({ ...held, attempt: { ...held.attempt, turns: [turn({ state: "done" })] } }, fresh, now))).toEqual({ kind: "claimed" });
@@ -1396,5 +1403,125 @@ describe("decideSourceNotes", () => {
     const id = noteEffectId(long, { kind: "question", questionId: agentQuestionId(TurnId.parse(`t${"x".repeat(150)}`), 3), text: "", options: [] });
     expect(id.length).toBeLessThanOrEqual(200);
     expect(id).toMatch(/^note:[0-9a-f]{16}$/);
+  });
+});
+
+describe("the sandbox question", () => {
+  const requestId = "22222222-2222-4222-8222-222222222222";
+  const question = sandboxQuestion(turnId, { cause: "frozen", plan: "2c-4g" }, stageAt);
+  const frozenTurn = turn({ state: "failed", outcome: "failed_sandbox", pr: "none" });
+  const now = after(120_000);
+  const waiting = (over: Over = {}) =>
+    progress({ job: { stage: "waiting", stageCause: "sandbox", stageEventId: sandboxAskMoveId(turnId) }, question, attempt: { turns: [frozenTurn], released: true }, spend: { usd: 1, jobUsd: 1 }, ...over });
+  const answered = (answer: Omit<Answer, "questionId" | "by">, over: Over = {}) => waiting({ intents: { answers: new Map([[question.id, { questionId: question.id, by: "user:u1", ...answer }]]) }, ...over });
+  const upgradeTo = (to: "4c-8g" | "8c-16g", over: Over = {}) =>
+    answered({ option: SANDBOX_OPTION.upgrade, text: "", sandboxPlan: to }, { retry: { requestId, from: AttemptNumber.parse(1), note: null, by: "user:u1", at: after(60_000), upgrade: { from: "2c-4g", to } }, ...over });
+  const planSaved: RunMemory = { ...fresh, repoPlans: new Set([requestId]) };
+
+  test("the frozen sandbox is released while the job waits, before any answer, and once released nothing else uses it", () => {
+    const attachedWaiting = waiting({ attempt: { turns: [frozenTurn], released: false } });
+    expect(nextJobStep(attachedWaiting, fresh, now)).toEqual({ kind: "release", sandboxId });
+    expect(nextJobStep(waiting(), fresh, now), "released: it waits for the person").toEqual({ kind: "wait", until: null, on: "answer" });
+    const { sandbox: _, ...asked } = question;
+    const agentWaiting = waiting({ question: { ...asked, id: agentQuestionId(turnId, 3), source: "agent" }, attempt: { turns: [frozenTurn], released: false } });
+    expect(steps.decideRelease(agentWaiting, fresh, now), "an agent's question keeps the sandbox for its answer turn").toBeNull();
+  });
+
+  test("decideQuestion never turns the sandbox question into an answer turn", () => {
+    expect(steps.decideQuestion(answered({ option: SANDBOX_OPTION.keepStopped, text: "" }), fresh, now)).toBeNull();
+  });
+
+  test("Keep stopped fails the job with one move keyed by the question", () => {
+    const kept = answered({ option: SANDBOX_OPTION.keepStopped, text: "" });
+    const step = nextJobStep(kept, fresh, now);
+    expect(step).toEqual({ kind: "record", fact: { kind: "kept_stopped", question: question.id } });
+    expect(nextJobStep(kept, fresh, now), "a repeated run decides the same").toEqual(step);
+    expect(originOf(step), "the person's answer, held under a driver like a retry").toBe("human");
+    expect(sandboxKeptStoppedMoveId(question.id)).toBe(`sandbox:${question.id}`);
+    expect(STAGE_TRANSITIONS.waiting.sandbox).toEqual(["failed"]);
+  });
+
+  test("an upgrade saves the repo's size, then opens the next attempt through the retry with the upgrade on its record", () => {
+    const p = upgradeTo("4c-8g");
+    expect(nextJobStep(p, fresh, now)).toEqual({ kind: "set_repo_plan", plan: "4c-8g", requestId, by: "user:u1" });
+    const step = nextJobStep(p, planSaved, now);
+    expect(step).toMatchObject({ kind: "record", fact: { kind: "attempt_opened", record: { of: 1, request_id: requestId, failure: { cause: "sandbox", outcome: "failed_sandbox" }, pr: null, upgrade: { from: "2c-4g", to: "4c-8g" } } } });
+    expect(nextJobStep(p, planSaved, now), "a repeated run converges on the same record").toEqual(step);
+  });
+
+  test("the new attempt waits for the frozen sandbox to go", () => {
+    const attached = upgradeTo("4c-8g", { attempt: { turns: [frozenTurn], released: false } });
+    expect(nextJobStep(attached, planSaved, now)).toEqual({ kind: "release", sandboxId });
+    expect(decideRetry(attached, planSaved, now), "never beside the old sandbox").toBeNull();
+  });
+
+  test("attempt 5's upgrade still opens attempt 6: an upgrade does not count against MAX_ATTEMPTS", () => {
+    const last = upgradeTo("8c-16g", { attempt: { n: AttemptNumber.parse(MAX_ATTEMPTS), turns: [frozenTurn], released: true } });
+    expect(nextJobStep(last, planSaved, now)).toMatchObject({ kind: "record", fact: { kind: "attempt_opened", record: { of: MAX_ATTEMPTS, upgrade: { to: "8c-16g" } } } });
+  });
+
+  test("an upgrade supersedes the attempt's open PR exactly as a retry does", () => {
+    const open = observation();
+    const withPr = upgradeTo("4c-8g", { pr: prView(recorded(open)), attempt: { turns: [turn({ state: "failed", outcome: "failed_sandbox", pr: "opened" })], released: true } });
+    expect(nextJobStep(withPr, { ...read(open), repoPlans: planSaved.repoPlans }, now)).toMatchObject({ kind: "perform_effect", effect: { op: "close_pr", number: 7, reason: "superseded", byAttempt: 2, id: closeEffectId("dashboard:j1", 7, requestId) } });
+  });
+
+  test("an upgrade whose retry was refused, or one with no retry to open, fails the job instead of waiting forever", () => {
+    expect(nextJobStep(upgradeTo("4c-8g", { retry: null }), planSaved, now)).toEqual({ kind: "record", fact: { kind: "kept_stopped", question: question.id } });
+  });
+
+  test("a running turn or an open command holds the decision", () => {
+    expect(steps.decideSandboxAnswer(answered({ option: SANDBOX_OPTION.keepStopped, text: "" }, { attempt: { turns: [turn({ state: "running" })] } }), fresh, now)).toBeNull();
+  });
+});
+
+describe("the -wip branches", () => {
+  const wip = { through: 40, at: stageAt, branches: ["factory/d-j1-wip", "factory/d-j1-wip-feature"] };
+  const unremoved = { unremoved: wip };
+  const now = after(60_000);
+  const giveUpAt = after(steps.CHECKPOINT_REMOVAL.giveUpMs);
+
+  test("a merged job removes them once its sandbox is released, and a job with none removes nothing", () => {
+    const merged = progress({ job: { stage: "merged", stageCause: "merged" }, attempt: { turns: [turn()] }, checkpoints: unremoved });
+    expect(nextJobStep(merged, fresh, now), "the release goes first").toEqual({ kind: "release", sandboxId });
+    const released = { ...merged, attempt: { ...merged.attempt, released: true } };
+    expect(nextJobStep(released, fresh, now)).toEqual({ kind: "remove_checkpoints", cause: "merged", through: 40, branches: wip.branches, giveUpAt });
+    expect(nextJobStep({ ...released, checkpoints: { unremoved: null } }, fresh, now), "removed already, or never pushed").toEqual({ kind: "wait", until: null, on: "settled" });
+  });
+
+  test("a stopped job removes them while it keeps its sandbox, and never ahead of the stop's own facts", () => {
+    const stopped = progress({ job: { stage: "failed", stageCause: "stop" }, attempt: { turns: [turn({ state: "cancelled" })] }, intents: { stop: stopControl }, checkpoints: unremoved });
+    expect(nextJobStep(stopped, fresh, now)).toEqual({ kind: "remove_checkpoints", cause: "stopped", through: 40, branches: wip.branches, giveUpAt });
+    const queued: ControlState = { id: controlIdOf("steer", stageAt, "q1"), kind: "steer", text: "go", reason: "owner", requestedAt: stageAt, delivered: null, settled: null };
+    expect(nextJobStep({ ...stopped, intents: { ...stopped.intents, controls: [queued] } }, fresh, now)).toEqual({ kind: "record", fact: { kind: "control_settled", control: queued.id, result: "superseded_by_stop" } });
+    const stopping = progress({ job: { stage: "implementing" }, attempt: { turns: [turn({ state: "done" })] }, intents: { stop: stopControl }, checkpoints: unremoved });
+    expect(nextJobStep(stopping, fresh, now), "the job settles before anything is removed").toEqual({ kind: "record", fact: { kind: "job_settled", cause: "stop" } });
+  });
+
+  test("a failed job keeps them, whatever failed it: a turn, a Keep stopped answer, or a PR closed on GitHub", () => {
+    for (const stageCause of ["turn_failed", "sandbox", "closed", "report"] as const) {
+      const failed = progress({ job: { stage: "failed", stageCause }, attempt: { turns: [turn({ state: "failed" })], released: true }, checkpoints: unremoved });
+      expect(nextJobStep(failed, fresh, now), stageCause).toEqual({ kind: "wait", until: null, on: "settled" });
+    }
+  });
+
+  test("a live job keeps them, and a terminal job with a live turn waits for the turn, which may still push one", () => {
+    expect(steps.decideCheckpoints(progress({ job: { stage: "pr" }, checkpoints: unremoved }), fresh, now)).toBeNull();
+    const running = progress({ job: { stage: "merged", stageCause: "merged" }, attempt: { turns: [turn({ state: "running" })], released: true }, checkpoints: unremoved });
+    expect(steps.decideCheckpoints(running, fresh, now)).toBeNull();
+  });
+
+  test("a push after a removal is removed again, under the newer push's key and its own give-up time", () => {
+    const later = { through: 77, at: after(600_000), branches: ["factory/d-j1-wip"] };
+    const merged = progress({ job: { stage: "merged", stageCause: "merged" }, attempt: { released: true }, checkpoints: { unremoved: later } });
+    expect(nextJobStep(merged, fresh, after(600_000))).toEqual({ kind: "remove_checkpoints", cause: "merged", through: 77, branches: later.branches, giveUpAt: after(600_000 + steps.CHECKPOINT_REMOVAL.giveUpMs) });
+  });
+
+  test("a removal that failed this run waits for a later run, and the job still sleeps on its earlier waits", () => {
+    const stopped = progress({ job: { stage: "failed", stageCause: "stop" }, attempt: { turns: [turn({ state: "cancelled" })] }, intents: { stop: stopControl }, checkpoints: unremoved });
+    const failed = { ...fresh, checkpointRemoval: { failed: "GitHub answered 502" } };
+    expect(nextJobStep(stopped, failed, now)).toEqual({ kind: "wait", until: after(60_000 + steps.CHECKPOINT_REMOVAL.retryMs), on: "effect" });
+    const released = { ...stopped, attempt: { ...stopped.attempt, released: true } };
+    expect(nextJobStep(released, failed, now)).toEqual({ kind: "wait", until: after(60_000 + steps.CHECKPOINT_REMOVAL.retryMs), on: "effect" });
   });
 });

@@ -5,7 +5,7 @@ export const STAGES = ["queued", "triage", "investigating", "implementing", "ver
 export const Stage = z.enum(STAGES);
 export type Stage = z.infer<typeof Stage>;
 
-export const FACTORY_CAUSES = ["resume", "conflict", "merged", "stop", "closed", "pr_result", "changes", "ci_failed", "turn_failed", "retry"] as const;
+export const FACTORY_CAUSES = ["resume", "conflict", "merged", "stop", "closed", "pr_result", "changes", "ci_failed", "turn_failed", "retry", "sandbox"] as const;
 export type FactoryCause = (typeof FACTORY_CAUSES)[number];
 export const CAUSES = ["report", ...FACTORY_CAUSES] as const;
 export const Cause = z.enum(CAUSES);
@@ -23,6 +23,12 @@ export const settleMoveId = (cause: "stop" | "closed", job: string, attempt: num
 
 export const retryMoveId = (job: string, attempt: number) => factoryEventId("retry", `${job}#${attempt}`);
 
+/** The move to waiting when a turn's sandbox froze, which asks the sandbox question. One per turn. */
+export const sandboxAskMoveId = (turn: string) => factoryEventId("sandbox", turn);
+
+/** The move to failed when a person answered the sandbox question with Keep stopped. One per question. */
+export const sandboxKeptStoppedMoveId = (question: string) => factoryEventId("sandbox", question);
+
 export function causeOf(eventId: string): StoredCause {
   const prefix = StoredCause.safeParse(eventId.slice(0, eventId.indexOf(":")));
   return prefix.success && prefix.data !== "report" ? prefix.data : "report";
@@ -30,7 +36,7 @@ export function causeOf(eventId: string): StoredCause {
 
 export const REPORTED_STAGES = ["triage", "investigating", "implementing", "verifying", "pr", "waiting", "failed"] as const;
 const PR_RESULT = ["pr", "waiting"] as const;
-const FROM_WORKING = { report: REPORTED_STAGES, turn_failed: ["failed"], stop: ["failed"], closed: ["failed"], merged: ["merged"], pr_result: PR_RESULT } as const;
+const FROM_WORKING = { report: REPORTED_STAGES, turn_failed: ["failed"], sandbox: ["waiting"], stop: ["failed"], closed: ["failed"], merged: ["merged"], pr_result: PR_RESULT } as const;
 
 export const STAGE_TRANSITIONS: { readonly [From in Stage]: { readonly [C in Cause]?: readonly Stage[] } } = {
   queued: FROM_WORKING,
@@ -48,7 +54,7 @@ export const STAGE_TRANSITIONS: { readonly [From in Stage]: { readonly [C in Cau
     merged: ["merged"],
     pr_result: PR_RESULT,
   },
-  waiting: { report: REPORTED_STAGES, resume: ["queued"], closed: ["failed"], stop: ["failed"], merged: ["merged"], pr_result: PR_RESULT },
+  waiting: { report: REPORTED_STAGES, resume: ["queued"], closed: ["failed"], stop: ["failed"], merged: ["merged"], pr_result: PR_RESULT, sandbox: ["failed"], retry: ["queued"] },
   merged: {},
   failed: { merged: ["merged"], retry: ["queued"] },
 };

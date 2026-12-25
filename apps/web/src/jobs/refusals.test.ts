@@ -1,6 +1,6 @@
 import { ACTION_REFUSALS, MAX_ATTEMPTS } from "@factory/core";
 import { describe, expect, test } from "bun:test";
-import { commandMessage, commandNoText, driverMessage, NO_TEXT, noText, retryJobMessage, retryRefusedText } from "./refusals";
+import { commandMessage, commandNoText, driverMessage, NO_TEXT, noText, retryJobMessage, retryRefusedText, sandboxAnswerMessage } from "./refusals";
 
 describe("refusal text", () => {
   test("retryJob maps each refusal to a message, and a refused intent reads as the disabled control does", () => {
@@ -66,5 +66,14 @@ describe("refusal text", () => {
     const detail = "#40 was merged on GitHub before the factory could close it. Press Retry again to start a new attempt anyway.";
     const text = retryRefusedText({ reason: "close_refused", detail, close: { number: 40, merged: true } });
     expect(text).toBe("PR #40 was merged on GitHub before the factory could close it, so its work is on main. Press Retry again only to start a new attempt anyway. That attempt is not told about PR #40.");
+  });
+});
+
+describe("the sandbox question's refusals", () => {
+  test("each reads as a plain sentence that names the sizes", () => {
+    expect(sandboxAnswerMessage({ refusal: "sandbox_not_larger", current: "4c-8g", picked: "2c-4g" })).toBe("2 CPU, 4 GB is not larger than the 4 CPU, 8 GB the sandbox ran on. Pick a larger size.");
+    expect(sandboxAnswerMessage({ refusal: "sandbox_not_larger", current: null, picked: null })).toBe("That size is not larger than the 1 CPU, 2 GB the sandbox ran on. Pick a larger size.");
+    expect(sandboxAnswerMessage({ refusal: "sandbox_largest", current: "32c-128g", picked: null })).toBe("The sandbox already ran on the largest size, 32 CPU, 128 GB, so there is no larger one to start over on.");
+    expect(sandboxAnswerMessage({ refusal: "sandbox_unclear" })).toBe("Pick Upgrade and start over or Keep stopped.");
   });
 });

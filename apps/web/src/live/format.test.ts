@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { computeRateTitle, computeText, estimateUsd, formatAge, formatAgo, formatClock, formatDate, formatDateTime, formatDayRange, formatDuration, formatFullTime, formatRange, formatTokens, formatUsd, formatUtc, meteringText, missingLabel, missingOf, modelSpendText, outcomeText, spendText, turnEndLine, turnEndText, unpricedText } from "./format";
+import { SANDBOX_QUESTION_OPTIONS } from "@factory/core";
+import { afterAnswerText, computeRateTitle, computeText, estimateUsd, formatAge, formatAgo, formatClock, formatDate, formatDateTime, formatDayRange, formatDuration, formatFullTime, formatRange, formatTokens, formatUsd, formatUtc, meteringText, missingLabel, missingOf, modelSpendText, outcomeText, sandboxAnswerText, shownAnswerText, spendText, turnEndLine, turnEndText, unpricedText, upgradeText } from "./format";
 
 const tokens = { input: 12_000, output: 300, cacheRead: 0, cacheWrite: 0 };
 
@@ -132,4 +133,34 @@ test("a custom range names its whole UTC days, both included, without the next m
   expect(formatDayRange(day("2026-12-01"), day("2026-12-14"))).toBe("Dec 1 – 14, 2026");
   expect(formatDayRange(day("2025-12-30"), day("2026-01-02"))).toBe("Dec 30, 2025 – Jan 2, 2026");
   expect(formatDayRange(day("2026-12-14"), day("2026-12-14"))).toBe("Dec 14, 2026");
+});
+
+describe("the sandbox question's texts", () => {
+  const sandbox = { cause: "frozen", plan: "2c-4g" } as const;
+  const question = { options: SANDBOX_QUESTION_OPTIONS, sandbox };
+
+  test("a frozen sandbox names itself where the turn's end is said", () => {
+    expect(outcomeText("failed_sandbox", null, "frozen")).toBe("the sandbox stopped answering");
+    expect(turnEndText(2, "failed_sandbox", null, "frozen")).toBe("Turn 2 ended: the sandbox stopped answering");
+    expect(outcomeText("failed_sandbox", null)).toBe("the sandbox is gone");
+  });
+
+  test("an answer reads as the choice it made, and an agent's question reads as before", () => {
+    expect(sandboxAnswerText(sandbox, { option: 0, text: "", sandboxPlan: "8c-16g" })).toBe("Upgrade to 8 CPU, 16 GB and start over");
+    expect(sandboxAnswerText(sandbox, { option: 0, text: "upgrade" }), "a text reply that names no size takes the next one up").toBe("Upgrade to 4 CPU, 8 GB and start over");
+    expect(sandboxAnswerText(sandbox, { option: 1, text: "" })).toBe("Keep stopped");
+    expect(sandboxAnswerText(sandbox, { option: null, text: "hmm" })).toBeNull();
+    expect(shownAnswerText(question, { option: null, text: "hmm" })).toBe("hmm");
+    expect(shownAnswerText({ options: ["Yes", "No"] }, { option: 1, text: "because" })).toBe("No: because");
+  });
+
+  test("what follows an answer: a new attempt, the stop, or the agent's answer turn", () => {
+    expect(afterAnswerText(question, { option: 0, text: "" })).toBe("Starting a new attempt on the larger sandbox.");
+    expect(afterAnswerText(question, { option: 1, text: "" })).toBe("The job stops.");
+    expect(afterAnswerText({}, { option: 0, text: "" })).toBe("Starting the answer turn.");
+  });
+
+  test("an upgrade names the size it moved to", () => {
+    expect(upgradeText({ from: null, to: "4c-8g" })).toBe("moved the job to a larger sandbox (4 CPU, 8 GB)");
+  });
 });

@@ -1,6 +1,7 @@
-import { type Actor, type ActorId, type Answer, AttemptNumber, type BoardRow, boardCard, clipText, COMMAND_LIMITS, scrubText, mergeIdOf, type ControlReason, type ControlRequest, controlIdOf, handBackSteer, type ItemKey, type JobActions, type JobId, jobActions, MESSAGE_TEXT_MAX, type No, parseActor, type QuestionId, type Stage, stopKey, type TaskStarter, type TurnId } from "@factory/core";
+import { type Actor, type ActorId, type Answer, AttemptNumber, type BoardRow, boardCard, clipText, COMMAND_LIMITS, scrubText, mergeIdOf, type ControlReason, type ControlRequest, controlIdOf, handBackSteer, type ItemKey, type JobActions, type JobId, jobActions, MESSAGE_TEXT_MAX, type No, parseActor, type Question, type QuestionId, SANDBOX_OPTION, sandboxDecisionOf, type SandboxPlan, type Stage, stopKey, type TaskStarter, type TurnId } from "@factory/core";
 import { answerRecorded, attemptIfLater, attemptRetryRequested, attentionDismissed, commandRequested, controlRequested, driverChanged, mergeApproved, prRetryRequested, revertRetryRequested } from "@factory/events";
 import { and, eq, sql } from "drizzle-orm";
+import type { z } from "zod";
 import { loadBoardRow } from "./board";
 import { type PrRetryBlock, prRetryBlock } from "./dispatch";
 import type { Db, Queryable, Tx } from "./pool";
@@ -31,7 +32,7 @@ export function controlIntent(request: ControlRequest): ControlIntent {
 
 export type Intent =
   | { kind: "retry_pr"; turn: TurnId; requestId: string }
-  | { kind: "answer"; questionId: QuestionId; option: number | null; text: string; requestId: string }
+  | { kind: "answer"; questionId: QuestionId; option: number | null; text: string; requestId: string; sandboxPlan?: SandboxPlan }
   | { kind: "approve_merge"; headSha: string; requestId: string }
   | { kind: "retry_revert"; requestId: string }
   | { kind: "retry_job"; from: AttemptNumber; note: string | null; requestId: string; reason: Extract<ControlReason, "owner" | "source"> }
@@ -52,6 +53,10 @@ export type IntentRefusal =
   | { refusal: "question_closed" }
   | { refusal: "not_an_option" }
   | { refusal: "already_answered"; answer: Answer }
+  /** The sandbox question's upgrade asks for a size no larger than the one the attempt ran on (`current`), or there is none larger. */
+  | { refusal: "sandbox_not_larger" | "sandbox_largest"; current: SandboxPlan | null; picked: SandboxPlan | null }
+  /** A text answer to the sandbox question that picks neither option. */
+  | { refusal: "sandbox_unclear" }
   | { refusal: "no_control"; stage: Stage }
   | { refusal: "already_stopped" }
   | { refusal: "not_failed"; stage: Stage }
@@ -384,29 +389,47 @@ export async function questionAnswered(db: Queryable, job: JobId, questionId: st
   return first !== undefined;
 }
 
+const SANDBOX_REFUSAL = { not_larger: "sandbox_not_larger", largest: "sandbox_largest" } as const;
+
+/**
+ * The payload of an answer, or why the sandbox question refuses it. An upgrade always names the exact size it starts the new
+ * attempt on, the next size up when the person picked none.
+ */
+function answerPayload(open: Pick<Question, "sandbox">, intent: Extract<Intent, { kind: "answer" }>, by: ActorId): z.input<typeof answerRecorded.payload> | ({ ok: false } & IntentRefusal) {
+  const base = { question_id: intent.questionId, option: intent.option, text: intent.text, by, request_id: intent.requestId };
+  if (!open.sandbox) return intent.sandboxPlan === undefined ? base : { ok: false, refusal: "not_an_option" };
+  const decision = sandboxDecisionOf(open.sandbox, intent);
+  switch (decision.kind) {
+    case "keep_stopped":
+      return intent.sandboxPlan === undefined ? base : { ok: false, refusal: "not_an_option" };
+    case "upgrade":
+      return { ...base, option: SANDBOX_OPTION.upgrade, sandbox_plan: decision.plan };
+    case "refused":
+      return { ok: false, refusal: SANDBOX_REFUSAL[decision.reason], current: open.sandbox.plan, picked: decision.plan };
+    case "unclear":
+      return { ok: false, refusal: "sandbox_unclear" };
+  }
+}
+
 async function recordAnswer(db: Db, me: Actor, job: JobId, intent: Extract<Intent, { kind: "answer" }>): Promise<IntentResult> {
   const key = answerKey(job, intent.questionId);
-  const event: NewEvent = {
-    type: answerRecorded,
-    source: "web",
-    payload: { question_id: intent.questionId, option: intent.option, text: intent.text, by: me.actor, request_id: intent.requestId },
-    idempotencyKey: key,
-  };
   return withRetries(() =>
     db.transaction(async (tx): Promise<IntentResult> => {
       const gated = await gate(tx, job, me);
       if (!gated) return { ok: false, refusal: "job_unknown" };
       const [first] = await tx.select({ payload: events.payload }).from(events).where(eq(events.idempotencyKey, key));
       if (first) {
-        const { question_id, option, text, by: answeredBy } = answerRecorded.payload.parse(first.payload);
-        return { ok: false, refusal: "already_answered", answer: { questionId: question_id, option, text, by: answeredBy } };
+        const { question_id, option, text, by: answeredBy, sandbox_plan } = answerRecorded.payload.parse(first.payload);
+        return { ok: false, refusal: "already_answered", answer: { questionId: question_id, option, text, by: answeredBy, ...(sandbox_plan && { sandboxPlan: sandbox_plan }) } };
       }
       const offer = gated.can.answer;
       if (offer !== true) return refusalOf(offer, gated.row, { ok: false, refusal: "question_closed" });
       const open = gated.row.question;
       if (open?.id !== intent.questionId) return { ok: false, refusal: "question_closed" };
       if (intent.option !== null && intent.option >= open.options.length) return { ok: false, refusal: "not_an_option" };
-      await insertEvents(tx, jobStream(job), [event]);
+      const payload = answerPayload(open, intent, me.actor);
+      if ("ok" in payload) return payload;
+      await insertEvents(tx, jobStream(job), [{ type: answerRecorded, source: "web", payload, idempotencyKey: key }]);
       await wakeJob(tx, job);
       return { ok: true, intent: key };
     }),

@@ -1,8 +1,8 @@
-import { DEADLINE_CONTROL_ID, HARD_DEADLINE_GRACE_MS, type TurnProgress, type TurnStep } from "@factory/core";
-import { driverHost } from "@factory/driver/host";
+import { DEADLINE_CONTROL_ID, HARD_DEADLINE_GRACE_MS, type SandboxId, type TurnProgress, type TurnStep } from "@factory/core";
+import { driverHost, isGone } from "@factory/driver/host";
 import type { LineProtocolError } from "@factory/events";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { TurnDeps } from "./deps";
+import { FREEZE_PROBES, type FreezeProbes, type TurnDeps } from "./deps";
 import { TurnIngester } from "./ingest";
 
 export type StreamEnd =
@@ -12,14 +12,73 @@ export type StreamEnd =
   | { kind: "protocol_mismatch"; detail: string }
   | { kind: "protocol_error"; error: LineProtocolError | "gap" | "finish_refused" }
   | { kind: "sandbox_gone" }
+  | { kind: "frozen" }
   | { kind: "hard_deadline" };
 
 const MIN_SEGMENT_MS = 1_000;
 const START_ATTEMPTS = 5;
 
+type Health = "answered" | "unanswered" | "gone" | "frozen";
+
+/**
+ * Counts failed probes of the sandbox. `frozenAfter` failures in a row, `intervalMs` apart, with no new line
+ * committed between them, mean frozen: a slow or flaky sandbox still answers `true` or still moves the log.
+ */
+class FreezeWatch {
+  private failures = 0;
+  private committedAtFailure = 0;
+  private lastProbeAt = 0;
+
+  private readonly probes: FreezeProbes;
+
+  constructor(
+    private readonly deps: TurnDeps,
+    private readonly sandboxId: SandboxId,
+  ) {
+    this.probes = deps.timings.probes ?? FREEZE_PROBES;
+  }
+
+  get intervalMs(): number {
+    return this.probes.intervalMs;
+  }
+
+  get suspect(): boolean {
+    return this.failures > 0;
+  }
+
+  reset(): void {
+    this.failures = 0;
+  }
+
+  async probe(committed: number): Promise<Health> {
+    const { deps } = this;
+    if (this.failures > 0 && committed !== this.committedAtFailure) this.failures = 0;
+    if (this.failures > 0) await sleep(Math.max(0, this.lastProbeAt + this.probes.intervalMs - deps.clock().getTime()));
+    this.lastProbeAt = deps.clock().getTime();
+    try {
+      await deps.sandboxes.exec(this.sandboxId, "true", { timeoutMs: this.probes.timeoutMs });
+      this.failures = 0;
+      return "answered";
+    } catch (error) {
+      if (isGone(error)) return "gone";
+      this.failures++;
+      this.committedAtFailure = committed;
+      deps.log("the sandbox did not answer a probe", { sandboxId: this.sandboxId, failures: this.failures, committed, error: String(error) });
+      return this.failures >= this.probes.frozenAfter ? "frozen" : "unanswered";
+    }
+  }
+}
+
 export async function streamTurn(deps: TurnDeps, p: TurnProgress, step: Extract<TurnStep, { kind: "follow" }>): Promise<StreamEnd> {
   const host = driverHost(deps.sandboxes, step.sandboxId, deps.driver);
   const turn = p.turn.id;
+  const hard = step.deadline.getTime() + HARD_DEADLINE_GRACE_MS;
+  const watch = new FreezeWatch(deps, step.sandboxId);
+  const frozenUnlessPastHard = (): StreamEnd => (deps.clock().getTime() >= hard ? { kind: "hard_deadline" } : { kind: "frozen" });
+  for (let health = await watch.probe(step.after); health !== "answered"; health = await watch.probe(step.after)) {
+    if (health === "gone") return { kind: "sandbox_gone" };
+    if (health === "frozen") return frozenUnlessPastHard();
+  }
   let started = await host.start(turn);
   for (let failures = 1; started.kind === "start_failed" && failures < START_ATTEMPTS; failures++) {
     deps.log("driver start failed; retrying", { turn, detail: started.detail, failures });
@@ -44,7 +103,6 @@ export async function streamTurn(deps: TurnDeps, p: TurnProgress, step: Extract<
       return { kind: "sandbox_gone" };
   }
 
-  const hard = step.deadline.getTime() + HARD_DEADLINE_GRACE_MS;
   let segment: { abort(): void } | null = null;
   const ingester = new TurnIngester({
     db: deps.db,
@@ -63,10 +121,11 @@ export async function streamTurn(deps: TurnDeps, p: TurnProgress, step: Extract<
       });
     }
     const until = now < step.deadline.getTime() ? step.deadline.getTime() : hard;
+    const segmentMs = watch.suspect ? Math.min(deps.timings.segmentMs, watch.intervalMs) : deps.timings.segmentMs;
     const controller = new AbortController() as unknown as { abort(): void; signal: AbortSignal };
     segment = controller;
     const end = await host.follow(turn, ingester.committed, (line) => ingester.push(line), {
-      maxMs: Math.max(MIN_SEGMENT_MS, Math.min(deps.timings.segmentMs, until - now)),
+      maxMs: Math.max(MIN_SEGMENT_MS, Math.min(segmentMs, until - now)),
       signal: controller.signal,
     });
     await ingester.flush();
@@ -86,6 +145,7 @@ export async function streamTurn(deps: TurnDeps, p: TurnProgress, step: Extract<
       case "paused":
         if (now >= hard) return { kind: "hard_deadline" };
         dropped = 0;
+        watch.reset();
         continue;
       case "finished":
         return { kind: "protocol_error", error: "finish_refused" };
@@ -93,7 +153,14 @@ export async function streamTurn(deps: TurnDeps, p: TurnProgress, step: Extract<
         if (now >= hard) return { kind: "hard_deadline" };
         dropped++;
         deps.log("follow segment dropped", { turn, after: ingester.committed, error: String(end.error), dropped });
-        await sleep(deps.timings.reattachDelayMs(dropped));
+        switch (await watch.probe(ingester.committed)) {
+          case "gone":
+            return { kind: "sandbox_gone" };
+          case "frozen":
+            return frozenUnlessPastHard();
+          case "answered":
+            await sleep(deps.timings.reattachDelayMs(dropped));
+        }
     }
   }
 }

@@ -1,5 +1,6 @@
 import { type BoardCard, type InboxItem, ItemKey } from "@factory/core";
 import { describe, expect, test } from "bun:test";
+import { statusOf } from "../jobs/job-status";
 import { reasonOf, shortcutsOf, toneOf } from "./inbox-meta";
 
 const failedItem = (card: Partial<BoardCard>): InboxItem => ({ key: ItemKey.parse("failed:x"), kind: "failed", since: new Date(0), card: { attention: null, stageCause: null, ...card } as BoardCard });
@@ -17,6 +18,21 @@ describe("the memory note's chip", () => {
     const item: InboxItem = { key: ItemKey.parse("memory_limit:x"), kind: "memory_limit", since: new Date(0), card: { attention: null, stageCause: null } as BoardCard };
     expect(reasonOf(item)).toBe("Builds want more memory");
     expect(toneOf(item)).toBe("neutral");
+  });
+});
+
+describe("a job whose sandbox stopped answering", () => {
+  const question = { kind: "question", id: "q:turn_frozen:sandbox", text: "The sandbox stopped answering.", options: ["Upgrade and start over", "Keep stopped"], sandbox: { cause: "frozen", plan: null } } as const;
+  const waiting = { stage: "waiting", stageCause: "sandbox", attention: question, ci: null, evidence: null, live: null } as unknown as BoardCard;
+
+  test("reads Sandbox froze in the Inbox chip, the list pill and the board card while it waits on the question", () => {
+    expect(reasonOf({ key: ItemKey.parse("question:x"), kind: "question", since: new Date(0), card: waiting })).toBe("Sandbox froze");
+    expect(statusOf(waiting)).toEqual({ label: "Sandbox froze", line: "Sandbox froze · Upgrade or keep stopped", tone: "primary", busy: false });
+    expect(statusOf({ ...waiting, stageCause: "report" }), "an agent's question stays a Question").toMatchObject({ label: "Question" });
+  });
+
+  test("reads Sandbox froze once Keep stopped failed it", () => {
+    expect(reasonOf(failedItem({ stage: "failed", stageCause: "sandbox", attention: { kind: "failed", outcome: "failed_sandbox", setup: null } }))).toBe("Sandbox froze");
   });
 });
 

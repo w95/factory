@@ -70,6 +70,7 @@ import {
   prRetryRequested,
   sandboxAttached,
   sandboxReleased,
+  checkpointsRemoved,
   sandboxReleaseRequested,
   sandboxReserved,
   turnDispatched,
@@ -79,6 +80,7 @@ import {
   workspacePrepared,
   workspaceSetUp,
   baseRefreshed,
+  checkpointPushed,
 } from "./factory";
 
 export const LINE_SPECS = [
@@ -118,11 +120,13 @@ export const FACTORY_SPECS = [
   prDispatched,
   memoryLimitRaised,
   prPushing,
+  checkpointPushed,
   prOpened,
   prFailed,
   prRetryRequested,
   answerRecorded,
   sandboxReleased,
+  checkpointsRemoved,
   sandboxReleaseRequested,
   controlRequested,
   controlDelivered,
@@ -176,6 +180,7 @@ export const ATTEMPT_SCOPE: Readonly<Record<JobStreamType, "payload" | "by_id" |
   "pr_retry.requested": "by_id",
   "answer.recorded": "by_id",
   "sandbox.released": "payload",
+  "checkpoints.removed": "job",
   "sandbox.release_requested": "payload",
   "control.requested": "payload",
   "control.delivered": "by_id",

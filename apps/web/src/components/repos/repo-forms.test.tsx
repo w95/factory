@@ -8,8 +8,8 @@ import type { RepoPolicyState } from "../../app/(dashboard)/repos/policy-action"
 GlobalRegistrator.register();
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // happy-dom's requestSubmit throws on a form whose submit button React rendered, so dispatch what a browser would.
-HTMLFormElement.prototype.requestSubmit = function (this: HTMLFormElement) {
-  this.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+HTMLFormElement.prototype.requestSubmit = function (this: HTMLFormElement, submitter?: HTMLElement | null) {
+  this.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: submitter ?? null }));
 };
 
 let policySent: FormData[] = [];

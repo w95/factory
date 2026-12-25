@@ -10,7 +10,7 @@ import type { ChecksAtHead, Readable } from "./pr-view";
 import type { Question } from "./questions";
 import type { MemoryLimitNote } from "./memory-limit";
 import { type ReactorFailures, reactorFailureText, shownFailure } from "./reactor-failure";
-import { MAX_ATTEMPTS, type RetryRow } from "./retry";
+import { mayOpenAttempt, type RetryRow } from "./retry";
 import { type Stage, STAGES, type StoredCause } from "./stages";
 import { OUTCOMES, type TurnKind, type TurnOutcome, type TurnState } from "./turns";
 import type { JobSpend } from "./usage";
@@ -100,7 +100,7 @@ export interface SetupFailure {
   exitCode: number | null;
 }
 
-export type CardQuestion = Pick<Question, "id" | "text" | "options">;
+export type CardQuestion = Pick<Question, "id" | "text" | "options" | "sandbox">;
 
 export type Attention =
   | { kind: "stuck"; text: string; since: Date; gaveUp: boolean }
@@ -228,7 +228,7 @@ function mergeAnswer(s: ActionState, me: Me): { headSha: string } | No<"stopping
 
 function retryJobAnswer(s: ActionState): true | No<"not_failed" | "too_many_attempts" | "retry_open"> {
   if (s.stage !== "failed") return { no: "not_failed" };
-  if (s.attempt >= MAX_ATTEMPTS) return { no: "too_many_attempts" };
+  if (!mayOpenAttempt(s.attempt, { upgrade: false })) return { no: "too_many_attempts" };
   return s.retryOpen ? { no: "retry_open" } : true;
 }
 

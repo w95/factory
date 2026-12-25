@@ -1,4 +1,4 @@
-import { actorOf, attemptBranch, boardCard, type CredentialSource, factoryEventId, RecipeHash, RepoFullName, type RunStatus, SandboxId, SnapshotId, type TaskStarter, TURN_KINDS, type TurnId, type TurnProgress, turnPrompt } from "@factory/core";
+import { actorOf, attemptBranch, boardCard, type CredentialSource, factoryEventId, RecipeHash, RepoFullName, reportMoveId, type RunStatus, sandboxAskMoveId, SandboxId, SnapshotId, type TaskStarter, TURN_KINDS, type TurnId, type TurnProgress, turnPrompt } from "@factory/core";
 import { type AgentEvent, MODEL_MAX, type ParsedLine, sandboxAttached, TASK_MAX, TEXT_MAX } from "@factory/events";
 import { describeDb, freshDatabase, NO_LIMIT, started, type Started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -24,7 +24,7 @@ import { loadPrHandoff, recordPrResult } from "./pr";
 import { requestTurn } from "./requests";
 import { recordIntent } from "./intents";
 import { loadJobProgress, recordJobFact } from "./job-progress";
-import { loadTurnProgress, recordTurnFact, turnCostUsd, type TurnFact } from "./turns";
+import { endTurnUnlessDecided, loadTurnProgress, recordTurnFact, turnCostUsd, type TurnFact } from "./turns";
 import { moveStageNow } from "./testing";
 
 const OWNER = { actor: actorOf("owner"), role: "owner" } as const;
@@ -223,6 +223,61 @@ describeDb("turn storage on Postgres", () => {
       expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), facts[0]!)).toBe("recorded");
       expect((await loadTurnProgress(pg.db, c.turn)).setup).toEqual({ state: "none" });
       expect((await loadBoardRow(pg.db, c.job))?.setupFailure).toBeNull();
+    });
+
+    describe("a sandbox end", () => {
+      const endedPayload = async (c: Started<Claimed>) => (await readStream(pg.db, attemptStream(c.job, c.attempt))).find((e) => e.type === "turn.ended")?.payload;
+      const stageMoves = async (c: Started<Claimed>) =>
+        (await readStream(pg.db, jobStream(c.job))).filter((e) => e.type !== "job.claimed").map((e) => [e.type, (e.payload as { cause?: string }).cause, (e.payload as { move_id?: string }).move_id]);
+      const runUpTo = async (c: Started<Claimed>) => {
+        for (const fact of facts.slice(0, 4)) expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), fact), fact.kind).toBe("recorded");
+      };
+
+      test("a frozen end carries its reason and moves the job to waiting with cause sandbox once, in place of failed", async () => {
+        const c = await claim();
+        await runUpTo(c);
+        const frozen = { kind: "turn_ended", outcome: "failed_sandbox", lastSeq: 0, costUsd: null, reason: "frozen" } as const;
+        const p = await loadTurnProgress(pg.db, c.turn);
+        expect(await recordTurnFact(pg.db, p, frozen)).toBe("recorded");
+        expect(await recordTurnFact(pg.db, p, frozen)).toBe("already");
+        expect(await endedPayload(c)).toEqual({ turn_id: c.turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: null, reason: "frozen" });
+        expect(await stageMoves(c)).toEqual([["job.stage_changed", "sandbox", sandboxAskMoveId(c.turn)]]);
+        expect((await pg.db.select().from(jobs).where(eq(jobs.id, c.job)))[0]).toMatchObject({ stage: "waiting", stageEventId: sandboxAskMoveId(c.turn) });
+      });
+
+      test("a frozen end on a job in pr, which cannot wait for its sandbox, is written as a plain sandbox failure and leaves the stage", async () => {
+        const c = await claim();
+        await runUpTo(c);
+        await pg.db.transaction(async (tx) => {
+          await moveStageNow(tx, c.job, { stage: "implementing", eventId: reportMoveId(c.turn, 1) });
+          await moveStageNow(tx, c.job, { stage: "pr", eventId: reportMoveId(c.turn, 2) });
+        });
+        const frozen = { kind: "turn_ended", outcome: "failed_sandbox", lastSeq: 0, costUsd: null, reason: "frozen" } as const;
+        expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), frozen)).toBe("recorded");
+        expect(await endedPayload(c)).toEqual({ turn_id: c.turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: null });
+        const [job] = await pg.db.select().from(jobs).where(eq(jobs.id, c.job));
+        expect(job).toMatchObject({ stage: "pr", question: null });
+      });
+
+      test.each([
+        ["failed_sandbox", undefined],
+        ["failed_lost", "frozen"],
+      ] as const)("a %s end with reason %p writes no reason and fails the job as before", async (outcome, reason) => {
+        const c = await claim();
+        await runUpTo(c);
+        expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), { kind: "turn_ended", outcome, lastSeq: 0, costUsd: null, ...(reason && { reason }) })).toBe("recorded");
+        expect(await endedPayload(c)).toEqual({ turn_id: c.turn, outcome, last_seq: 0, cost_usd: null });
+        expect(await stageMoves(c)).toEqual([["job.stage_changed", "turn_failed", factoryEventId("turn_failed", c.turn)]]);
+      });
+
+      test("endTurnUnlessDecided says whether it wrote the end, and a second call decides nothing", async () => {
+        const c = await claim();
+        await runUpTo(c);
+        expect(await endTurnUnlessDecided(pg.db, c.turn, "failed_sandbox", { settleMs: 0, reason: "frozen" })).toBe("ended");
+        expect(await endTurnUnlessDecided(pg.db, c.turn, "failed_sandbox", { settleMs: 0, reason: "frozen" })).toBe("decided");
+        expect(await endedPayload(c)).toMatchObject({ outcome: "failed_sandbox", reason: "frozen" });
+        expect((await pg.db.select().from(jobs).where(eq(jobs.id, c.job)))[0]?.stage).toBe("waiting");
+      });
     });
 
     test("a stale attempt version is a conflict and writes nothing", async () => {

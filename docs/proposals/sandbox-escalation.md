@@ -1,6 +1,6 @@
 # Proposal: sandbox size, checkpoints and the upgrade question
 
-Status: slices 1, 2 and 6 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
+Status: slices 1, 2, 3, 4 and 6 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
 
 ## Why
 
@@ -62,11 +62,19 @@ Sandbox creation adds these to `env`, derived from the pinned plan. The limit is
 
 The factory skill in the sandbox gains one rule: do not raise a memory limit of any tool. If a build runs out of memory, say so in the report. Slice 5 adds `request_larger_sandbox` for that.
 
-### 3. Detecting a frozen sandbox
+### 3. Detecting a frozen sandbox (built)
 
 After a dropped follow segment, `runTurn` runs a probe: `true` with a 30 second timeout. Three failed probes in a row, one minute apart, with no new line committed in between, mean the sandbox is frozen. The turn ends with outcome `failed_sandbox` and a new field `reason: "frozen"`, and `runTurn` terminates the sandbox. That takes about 15 minutes instead of 3 hours.
 
+Built in slice 3, with three additions. [turn-contract.md](../turn-contract.md) §7 has the rules.
+
+- The follow step also probes once before it starts the driver, so a retried run on a sandbox that is already frozen concludes in three probes.
+- A sandbox that Render removed before the frozen end was written ends the turn as a plain `failed_sandbox`, and the job fails without a question.
+- A job in stage `pr` cannot wait for its sandbox, so a turn that freezes there also ends as a plain `failed_sandbox`.
+
 ### 4. The upgrade question
+
+Slice 3 built the platform trigger, "Upgrade and start over" and "Keep stopped". [architecture.md](../architecture.md) §5.3 and §5.6 have the rules.
 
 Two triggers open the same question:
 
@@ -89,7 +97,7 @@ An upgrade does not count against `MAX_ATTEMPTS`. A reply by issue comment or Sl
 
 "Upgrade and migrate the files" (slice 5) keeps the attempt, its branch and any PR, and needs a second sandbox inside the attempt. Its design waits for that slice.
 
-### 5. Checkpoints
+### 5. Checkpoints (built)
 
 A checkpoint is the workspace's change set, pushed by the Workflow side. The sandbox still holds no write credential.
 
@@ -102,6 +110,15 @@ A checkpoint is the workspace's change set, pushed by the Workflow side. The san
 - The `-wip` branches are deleted when the job merges, is stopped, or is pruned. A failed job keeps them, because that is when the saved work is needed.
 - The commit message carries `[skip ci]`.
 - The interval stretches from 5 minutes up to 15 as more jobs run, so checkpoints use at most about half of GitHub's write budget for the installation, and a PR push never waits behind one.
+
+Built in slice 4, with these additions. [turn-contract.md](../turn-contract.md) §4.2 and [architecture.md](../architecture.md) §5.11 have the rules.
+
+- A checkpoint commit carries a `Factory-Checkpoint: <job key>` trailer. The factory overwrites or deletes a `-wip` branch only when its head is such a commit made by the App, so a branch a person pushed, or another job's, is left alone.
+- A checkpoint passes the PR push's gates for secrets, `.github` paths and size, and is skipped whole when it fails one. Conflict markers are allowed, because the work is unfinished.
+- A checkpoint does not wait out a GitHub rate limit. It fails and the next interval tries again.
+- A worktree inside the main checkout is left out of the main set and saved as its own branch.
+- A stopped job is one a person stopped. A job whose PR was closed on GitHub keeps its branches until it is pruned, like any failed job.
+- Removal is retried every 5 minutes for an hour, then recorded as kept. Prune waits up to 24 hours for a removal that keeps failing.
 
 ### 6. Note when an agent raises a limit (built)
 
@@ -119,16 +136,15 @@ Built in slice 6. `runTurn` reads the turn's command tool calls at `end_turn` an
 
 ## Open questions
 
-1. **Change set limits.** `ChangeLimits` caps files and bytes. A checkpoint over the limit should be skipped and logged, not truncated.
-2. **Keeping the session.** When the agent asks for the upgrade, the old sandbox is alive, so its session files could be copied to the new one. Left out of the first version.
+1. **Keeping the session.** When the agent asks for the upgrade, the old sandbox is alive, so its session files could be copied to the new one. Left out of the first version.
 
 ## Build order
 
 Each slice is one pull request and is useful alone.
 
 1. Sandbox size and pricing by size. **Built.**
-2. Memory limits: the `env` values and the factory skill rule.
-3. Frozen detection, and the question with "upgrade and start over" and "keep stopped".
-4. Checkpoints to the `-wip` branch, linked worktrees included.
+2. Memory limits: the `env` values and the factory skill rule. **Built.**
+3. Frozen detection, and the question with "upgrade and start over" and "keep stopped". **Built.**
+4. Checkpoints to the `-wip` branch, linked worktrees included. **Built.**
 5. "Upgrade and migrate the files", and the agent's `request_larger_sandbox` tool.
 6. The Inbox note when an agent raises a limit. **Built.**

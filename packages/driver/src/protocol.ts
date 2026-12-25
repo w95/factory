@@ -38,6 +38,7 @@ export interface TurnPaths {
   err: string;
   acp: string;
   changes: string;
+  checkpoint: string;
   screenshots: string;
 }
 
@@ -59,6 +60,7 @@ export function turnPaths(root: string, turn: TurnId): TurnPaths {
     err: `${dir}/driver.err`,
     acp: `${dir}/acp.jsonl`,
     changes: `${dir}/changes.json`,
+    checkpoint: `${dir}/checkpoint.json`,
     screenshots: `${dir}/screenshots.json`,
   };
 }
@@ -232,6 +234,9 @@ export class ChangeSetRefused extends Error {
 }
 
 export const ChangeSummary = z.union([z.strictObject({ files: z.number().int().nonnegative(), truncated: z.boolean(), contains_base: z.boolean() }), z.strictObject({ refused: z.string().max(2_000) })]);
+
+const count = z.number().int().nonnegative();
+export const CheckpointSummary = z.union([z.strictObject({ files: count, worktrees: count, skipped: count }), z.strictObject({ refused: z.string().max(2_000) })]);
 
 export const ControlMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("stop"), control_id: controlId, reason: z.enum(["deadline", "job_stopped"]) }),

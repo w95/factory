@@ -4,6 +4,7 @@ export * from "./attachments";
 export * from "./snapshot-build";
 export * from "./board";
 export * from "./branch";
+export * from "./checkpoint";
 export * from "./commands";
 export * from "./connect-login";
 export * from "./controls";

@@ -28,6 +28,7 @@ type Commit = z.infer<typeof Commit>;
 
 const Ref = z.object({ ref: z.string(), object: z.object({ sha: GitSha, type: z.string() }) });
 const Created = z.object({ sha: GitSha });
+export { Commit as GitCommit, Created as GitCreated, Ref as GitRef };
 const Tree = z.object({ tree: z.array(z.object({ path: z.string(), mode: z.string(), type: z.string(), sha: GitSha })), truncated: z.boolean() });
 
 const BLOB_UPLOADS = 8;
@@ -41,7 +42,7 @@ export const MAX_BLOB_UPLOADS = 200;
  * with the App's bot as author and GitHub (`web-flow`) as committer. Nobody else can get a valid
  * signature for the bot's noreply address, so a verified commit by that address was made by this App.
  */
-function madeByApp(commit: Commit, botLogin: string): boolean {
+export function madeByApp(commit: Commit, botLogin: string): boolean {
   const isBot = ({ name, email }: Person) => name === botLogin && /^\d+\+/.test(email) && email.slice(email.indexOf("+") + 1) === `${botLogin}@users.noreply.github.com`;
   const isGitHub = ({ name, email }: Person) => name === "GitHub" && email === "noreply@github.com";
   return commit.verification.verified && commit.verification.reason === "valid" && isBot(commit.author) && (isGitHub(commit.committer) || isBot(commit.committer));
@@ -156,7 +157,8 @@ function inlineText(file: Extract<ChangedFile, { contentBase64: string }>): stri
   }
 }
 
-type Call = <S extends z.ZodType>(method: "GET" | "POST" | "PATCH", path: string, schema: S, body?: unknown) => Promise<z.output<S>>;
+export type GitCall = <S extends z.ZodType>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, schema: S, body?: unknown) => Promise<z.output<S>>;
+type Call = GitCall;
 
 export async function pushChanges(fetchFn: Fetch, token: string, input: PushInput): Promise<PushResult> {
   const { repo, branch, changes, heads } = input;
@@ -182,8 +184,14 @@ export async function pushChanges(fetchFn: Fetch, token: string, input: PushInpu
     const workflows = await workflowsChanged(call, head.tree.sha, base.tree.sha);
     if (workflows.length > 0) return workflowsRefusal(workflows.join(", "));
   }
-  const tree = await buildTree(call, changes, base.tree.sha, head?.tree.sha ?? base.tree.sha);
-  if (typeof tree !== "string") return tree;
+  const tree = await buildTree(call, changes, base.tree.sha, head?.tree.sha ?? base.tree.sha, MAX_BLOB_UPLOADS);
+  if (typeof tree !== "string") {
+    return {
+      kind: "refused",
+      reason: "truncated",
+      detail: `at least ${tree.newBlobs} new blobs (binary files, symlinks or text over ${INLINE_MAX_BYTES / 1024} KiB) need uploading, and one push uploads at most ${MAX_BLOB_UPLOADS}`,
+    };
+  }
   if (head && head.tree.sha === tree && parents.length === 1) return { kind: "pushed", headSha: head.sha, commit: "unchanged" };
   if (!ours) return unknown;
 
@@ -238,7 +246,7 @@ const workflowsRefusal = (paths: string): Refused => ({
   detail: `main changed ${paths} since this PR's base, and the App may not push a merge of it`,
 });
 
-async function readRef(call: Call, ref: string, branch: string) {
+export async function readRef(call: Call, ref: string, branch: string) {
   try {
     const found = await call("GET", `/ref/${ref}`, Ref);
     if (found.ref !== `refs/heads/${branch}` || found.object.type !== "commit") throw new Error(`GitHub returned ${found.ref} (${found.object.type}) for refs/heads/${branch}`);
@@ -251,7 +259,8 @@ async function readRef(call: Call, ref: string, branch: string) {
 
 type TreeEntry = { path: string; mode: string; type: "blob" } & ({ sha: string | null } | { content: string });
 
-async function buildTree(call: Call, changes: ChangeSet, baseTree: string, knownTree: string): Promise<string | Refused> {
+/** The tree sha, or how many blobs at least would need uploading when that is more than `maxUploads`; nothing is written then. */
+export async function buildTree(call: Call, changes: ChangeSet, baseTree: string, knownTree: string, maxUploads: number): Promise<string | { newBlobs: number }> {
   const fixed: TreeEntry[] = [];
   const inline: (TreeEntry & { content: string })[] = [];
   const blobs = new Map<string, Buffer>();
@@ -269,14 +278,8 @@ async function buildTree(call: Call, changes: ChangeSet, baseTree: string, known
     }
   }
 
-  const pending = blobs.size === 0 ? [] : await missingBlobs(call, knownTree, [...blobs]);
-  if (pending.length > MAX_BLOB_UPLOADS) {
-    return {
-      kind: "refused",
-      reason: "truncated",
-      detail: `at least ${pending.length} new blobs (binary files, symlinks or text over ${INLINE_MAX_BYTES / 1024} KiB) need uploading, and one push uploads at most ${MAX_BLOB_UPLOADS}`,
-    };
-  }
+  const pending = blobs.size === 0 ? [] : await missingBlobs(call, knownTree, [...blobs], maxUploads);
+  if (pending.length > maxUploads) return { newBlobs: pending.length };
   const worker = async () => {
     for (let next = pending.shift(); next; next = pending.shift()) {
       const [expected, bytes] = next;
@@ -305,14 +308,14 @@ async function buildTree(call: Call, changes: ChangeSet, baseTree: string, known
  * The blobs to upload: those `tree` lacks. GitHub cuts a recursive listing short on a large repo, so then
  * each blob the listing misses is looked up by sha, stopping once more are missing than one push uploads.
  */
-async function missingBlobs(call: Call, tree: string, blobs: [string, Buffer][]): Promise<[string, Buffer][]> {
+async function missingBlobs(call: Call, tree: string, blobs: [string, Buffer][], maxUploads: number): Promise<[string, Buffer][]> {
   const listing = await call("GET", `/trees/${tree}?recursive=1`, Tree);
   const listed = new Set(listing.tree.filter((e) => e.type === "blob").map((e) => e.sha));
   const unlisted = blobs.filter(([sha]) => !listed.has(sha));
   if (!listing.truncated) return unlisted;
   const missing: [string, Buffer][] = [];
   const worker = async () => {
-    for (let next = unlisted.shift(); next && missing.length <= MAX_BLOB_UPLOADS; next = unlisted.shift()) {
+    for (let next = unlisted.shift(); next && missing.length <= maxUploads; next = unlisted.shift()) {
       if (!(await blobExists(call, next[0]))) missing.push(next);
     }
   };
