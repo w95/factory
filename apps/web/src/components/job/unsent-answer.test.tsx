@@ -67,7 +67,7 @@ const at = (event: FeedEvent["event"], stream: FeedEvent["stream"] = "attempt"):
 
 /** A job whose agent asked a question, and the same job after someone answered it and its answer turn was queued. */
 function views() {
-  const claimed = at({ type: "job.claimed", payload: { key: "d-unsent", title: "Unsent", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job");
+  const claimed = at({ type: "job.claimed", payload: { key: "d-unsent", title: "Unsent", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null, attachments: [] } }, "job");
   const requested = at({ type: "turn.requested", payload: { turn_id: TURN, n: 1, kind: "start", prompt: "Unsent", model: null } });
   const started = at({ type: "turn.started", payload: { turn_id: TURN, run_id: "trn-1", sandbox_id: "sbx-1" as never, deadline: new Date().toISOString() } });
   const asked = at({ type: "stage.reported", payload: { stage: "waiting", summary: "Asking.", question: { text: "Which file?", options: [] } } });

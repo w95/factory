@@ -1,10 +1,12 @@
 "use client";
 
-import { jobActions } from "@factory/core";
+import { type AttachmentMeta, formatBytes, isImageAttachment, jobActions } from "@factory/core";
+import { FileTextIcon, ImageIcon } from "lucide-react";
 import { useCallback } from "react";
 import { JobControls } from "@/app/(dashboard)/jobs/[id]/controls";
 import { JobActivity } from "@/components/activity/job-activity";
 import { useMe } from "@/components/me";
+import { attachmentPath } from "../../jobs/attachment-form";
 import { actsOf, type JobView, type MessageRoute, messageRoute } from "../../live/timeline";
 import type { FeedStatus } from "../../live/use-event-source";
 import { Attempts } from "./attempts";
@@ -19,19 +21,43 @@ import { JobTabs } from "./tabs";
 
 const MESSAGE_SUMMARY: Record<MessageRoute, string> = { steer: "Steer the running turn", continue: "Start a new turn", send_back: "Send back to Implementing" };
 
+/** An image opens in a new tab. The route serves any other file as a download. */
+function AttachmentLink({ job, file }: { job: string; file: AttachmentMeta }) {
+  const image = isImageAttachment(file.media_type);
+  const Icon = image ? ImageIcon : FileTextIcon;
+  return (
+    <a href={attachmentPath(job, file.sha256)} {...(image ? { target: "_blank", rel: "noreferrer" } : { download: file.name })} className="inline-flex max-w-full items-center gap-1.5 rounded-sm text-foreground underline-offset-2 focus-ring hover:underline">
+      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate">{file.name}</span>
+      <span className="shrink-0 text-muted-foreground">{formatBytes(file.bytes)}</span>
+    </a>
+  );
+}
+
 /** Everything below the focus, one hairline row each, closed until opened. */
 function Details({ job, view, readAt }: { job: string; view: JobView; readAt: number }) {
   const can = jobActions(actsOf(view), useMe());
   const focus = focusOf(view, can);
   const prompt = view.prompt && view.prompt !== view.title ? view.prompt : null;
   const message = (focus === "merge" || focus === "pr_failed") && controlsApply(view, can);
-  if (!prompt && !view.checks && view.earlier.length === 0 && !message) return null;
+  if (!prompt && view.attachments.length === 0 && !view.checks && view.earlier.length === 0 && !message) return null;
   const route = messageRoute(view);
   return (
     <div className="flex flex-col divide-y overflow-hidden rounded-lg border">
       {prompt ? (
         <DetailRow label="Prompt" summary={<span className="truncate">{prompt.split("\n", 1)[0]}</span>}>
           <p className="whitespace-pre-wrap break-words text-muted-foreground">{prompt}</p>
+        </DetailRow>
+      ) : null}
+      {view.attachments.length > 0 ? (
+        <DetailRow label="Attachments" summary={<span className="truncate">{view.attachments.map((file) => file.name).join(", ")}</span>}>
+          <ul className="flex flex-col gap-1">
+            {view.attachments.map((file) => (
+              <li key={file.sha256}>
+                <AttachmentLink job={job} file={file} />
+              </li>
+            ))}
+          </ul>
         </DetailRow>
       ) : null}
       <ChecksPanel checks={view.checks} />

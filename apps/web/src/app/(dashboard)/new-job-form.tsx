@@ -2,14 +2,14 @@
 
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { type ConnectionMethod, HARNESS_IDS, HARNESSES, type HarnessId, type JobHarness, type ProviderId, turnCredentialSource } from "@factory/core";
+import { type ConnectionMethod, formatBytes, HARNESS_IDS, HARNESSES, type HarnessId, type JobHarness, type ProviderId, turnCredentialSource } from "@factory/core";
 import { TASK_MAX } from "@factory/events";
-import { ArrowUpIcon, ChevronRightIcon, ChevronsUpDownIcon, BugIcon, CheckIcon, FlaskConicalIcon, GitBranchIcon, type LucideIcon, PackageIcon, PlugIcon, PlusIcon, SettingsIcon, SquarePlusIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronRightIcon, ChevronsUpDownIcon, BugIcon, CheckIcon, FileTextIcon, FlaskConicalIcon, GitBranchIcon, ImageIcon, type LucideIcon, PackageIcon, PaperclipIcon, PlugIcon, PlusIcon, SettingsIcon, SquarePlusIcon, XIcon } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
-import { type FormEvent, type KeyboardEvent, type ReactNode, startTransition, useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, startTransition, useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HarnessLogo } from "@/components/brand/harness-logo";
 import { FormError } from "@/components/form-error";
 import { Greeting } from "@/components/home/greeting";
@@ -22,6 +22,7 @@ import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup, SelectS
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { type ActionState, createJob } from "../../jobs/actions";
+import { ATTACHMENT_ACCEPT, ATTACHMENTS_FIELD, attachmentRefusal, sizeRefusal } from "../../jobs/attachment-form";
 import { MCP_PICK_FIELD } from "../../jobs/mcp-pick";
 
 // Ids this tab has submitted. A soft Back remounts the form with the server's old id, so it must not reuse one.
@@ -75,6 +76,10 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
   const typed = task.trim() !== "";
   const [model, setModel] = useState(preset.model ?? "");
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(() => new Set());
+  // The files live here, not in the file input: a paste or a drop adds one, and the input cannot hold those.
+  const [files, setFiles] = useState<readonly File[]>([]);
+  const [fileRefusal, setFileRefusal] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const [placeholder, setPlaceholder] = useState(0);
   // A submit before hydration would fall back to a plain GET with the fields in the URL, so submitting waits for it.
@@ -86,7 +91,7 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
     }, fieldError),
     { error: null },
   );
-  const error = blank ? BLANK_TASK : state.error;
+  const error = blank ? BLANK_TASK : (fileRefusal ?? state.error);
   const form = useRef<HTMLFormElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const starter = useRef<{ timer: ReturnType<typeof setInterval>; text: string } | null>(null);
@@ -160,7 +165,34 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
       return;
     }
     setBlank(false);
+    setFileRefusal(null);
+    for (const file of files) data.append(ATTACHMENTS_FIELD, file);
     startTransition(() => action(data));
+  };
+
+  const attach = (added: readonly File[]) => {
+    if (pending || added.length === 0) return;
+    const next = [...files, ...added];
+    const refusal = sizeRefusal(next);
+    setFileRefusal(refusal ? attachmentRefusal(refusal) : null);
+    if (!refusal) setFiles(next);
+  };
+  const detach = (file: File) => {
+    setFileRefusal(null);
+    setFiles(files.filter((kept) => kept !== file));
+  };
+  const attachPasted = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = [...event.clipboardData.files];
+    const carriesText = event.clipboardData.types.includes("text/plain");
+    if (pasted.length === 0 || carriesText) return;
+    event.preventDefault();
+    attach(pasted);
+  };
+  const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
+  const attachDropped = (event: DragEvent<HTMLDivElement>) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    attach([...event.dataTransfer.files]);
   };
 
   const editTask = (value: string) => {
@@ -214,7 +246,13 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
       {notice}
       <form ref={form} method="post" onSubmit={submit} className="flex flex-col">
         <input type="hidden" name="submissionId" value={submissionId} />
-        <div className="@container relative z-10 rounded-2xl border bg-card shadow-xs/5 transition-[border-color,box-shadow] focus-within:border-ring/64 focus-within:ring-[3px] focus-within:ring-ring/16 has-aria-invalid:border-destructive/36">
+        <div
+          onDragOver={(event) => {
+            if (carriesFiles(event)) event.preventDefault();
+          }}
+          onDrop={attachDropped}
+          className="@container relative z-10 rounded-2xl border bg-card shadow-xs/5 transition-[border-color,box-shadow] focus-within:border-ring/64 focus-within:ring-[3px] focus-within:ring-ring/16 has-aria-invalid:border-destructive/36"
+        >
           <div className="relative">
             <label htmlFor="task" className="sr-only">
               Task
@@ -230,6 +268,7 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
               aria-busy={pending || undefined}
               onChange={(event) => editTask(event.target.value)}
               onKeyDown={submitOnEnter}
+              onPaste={attachPasted}
               onCompositionStart={() => {
                 composing.current = true;
               }}
@@ -254,6 +293,20 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
               </div>
             )}
           </div>
+          {files.length > 0 ? (
+            <ul aria-label="Attached files" className="flex flex-wrap gap-1.5 px-3 pt-2">
+              {files.map((file, i) => (
+                <li key={`${i}:${file.name}`} className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background ps-2 pe-1 text-xs">
+                  {file.type.startsWith("image/") ? <ImageIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /> : <FileTextIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
+                  <span className="max-w-48 truncate font-medium">{file.name}</span>
+                  <span className="shrink-0 text-muted-foreground">{formatBytes(file.size)}</span>
+                  <button type="button" disabled={pending} onClick={() => detach(file)} aria-label={`Remove ${file.name}`} className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default">
+                    <XIcon aria-hidden className="size-3" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <div className="flex items-center gap-1 p-2 ps-2.5">
             <input type="hidden" name="harness" value={harness} />
             <input type="hidden" name="model" value={model} />
@@ -365,6 +418,22 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
               </>
             ) : null}
             <div className="ms-auto flex shrink-0 items-center gap-1">
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                accept={ATTACHMENT_ACCEPT}
+                tabIndex={-1}
+                aria-hidden
+                className="sr-only"
+                onChange={(event) => {
+                  attach([...(event.target.files ?? [])]);
+                  event.target.value = "";
+                }}
+              />
+              <Button type="button" variant="ghost" size="icon-sm" disabled={pending} onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach images, PDFs or text files" className="shrink-0 rounded-full text-muted-foreground hover:text-foreground sm:size-8">
+                <PaperclipIcon />
+              </Button>
               <Button type="submit" size="icon-sm" disabled={pending || !hydrated} aria-label="Start job" aria-busy={pending || undefined} className="shrink-0 rounded-full transition-[box-shadow,scale,opacity] duration-150 ease-out active:scale-[0.97] sm:size-8">
                 <AnimatePresence initial={false} mode="popLayout">
                   <motion.span key={pending ? "pending" : "send"} className="flex" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={fade}>

@@ -1,6 +1,6 @@
 {
-  "id": "91a5e8bc-ead2-4702-af92-f1dc92d3bc33",
-  "prevId": "d324428e-f3fc-4006-8dd2-69b3f3d502e0",
+  "id": "85a48a87-70d7-446e-b1da-2faad17c41ff",
+  "prevId": "c823bd9f-40d1-431f-94cf-7f98a55dfb42",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -723,7 +723,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"events\".\"type\" in ('sandbox.reserved', 'sandbox.attached', 'turn.started', 'turn.ended', 'command.started', 'command.ended', 'checks.started', 'checks.finished', 'sandbox.released')",
+          "where": "\"events\".\"type\" in ('sandbox.attached', 'turn.started', 'turn.ended', 'command.started', 'command.ended', 'checks.started', 'checks.finished', 'sandbox.released')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -941,6 +941,52 @@
           "value": "\"identity_links\".\"provider\" in ('linear', 'slack')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.job_attachments": {
+      "name": "job_attachments",
+      "schema": "",
+      "columns": {
+        "job": {
+          "name": "job",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "data": {
+          "name": "data",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "job_attachments_job_sha256_pk": {
+          "name": "job_attachments_job_sha256_pk",
+          "columns": [
+            "job",
+            "sha256"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.job_wakes": {
@@ -1195,6 +1241,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "attachments": {
+          "name": "attachments",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "claimed_at": {
           "name": "claimed_at",

@@ -1,16 +1,17 @@
 import { RepoFullName } from "@factory/core";
 import { describeDb, freshDatabase, NO_LIMIT, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
+import { jobAttachment, jobAttachmentList } from "./attachments";
 import { type Claimed, claimJob, JobDraft } from "./jobs";
 import { seedRepo } from "./repos";
 import { jobsAhead, jobsWaitingForSlot, otherLiveJobs, requestTurn } from "./requests";
 import { migrate } from "./migrate";
 import { createDatabase, type Database } from "./pool";
 import { readStream } from "./read";
-import { jobs, turns } from "./schema";
-import { attemptStream } from "./streams";
+import { jobAttachments, jobs, turns } from "./schema";
+import { attemptStream, jobStream } from "./streams";
 
 test("a task with no text is refused, so a job's title is never blank", () => {
   const draft = { source: "dashboard", externalId: "x", repo: "ski043/marshal-factory-demo", claimedBy: "test" } as const;
@@ -36,6 +37,35 @@ describeDb("claimJob on Postgres", () => {
 
   const draft = (task: string) => ({ source: "dashboard", externalId: randomUUID(), task, repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }) as const;
   const liveJobs = async () => (await pg.db.execute<{ n: number }>(sql`select count(distinct job)::int as n from turns where state in ('pending', 'running')`)).rows[0]?.n ?? 0;
+
+  test("a claim stores its files with the job, and a repeat of the claim keeps the first files", async () => {
+    const mock = { name: "mock.png", mediaType: "image/png", data: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]) } as const;
+    const spec = { name: "spec.md", mediaType: "text/plain", data: new TextEncoder().encode("# Spec\n") } as const;
+    const filed = { ...draft("Restyle the header"), attachments: [mock, spec] };
+    const claimed = await claimJob(pg.db, filed, NO_LIMIT);
+    const listed = await jobAttachmentList(pg.db, claimed.job);
+    expect(listed).toEqual([
+      { name: "mock.png", media_type: "image/png", bytes: 11, sha256: createHash("sha256").update(mock.data).digest("hex") },
+      { name: "spec.md", media_type: "text/plain", bytes: 7, sha256: createHash("sha256").update(spec.data).digest("hex") },
+    ]);
+    const [claim] = await readStream(pg.db, jobStream(claimed.job));
+    expect((claim?.payload as { attachments: unknown }).attachments, "the claim names what the table holds").toEqual(listed);
+    expect((await jobAttachment(pg.db, claimed.job, listed[0]!.sha256))?.data).toEqual(mock.data);
+    expect((await jobAttachment(pg.db, claimed.job, listed[1]!.sha256))?.meta.name).toBe("spec.md");
+
+    const other = { name: "other.txt", mediaType: "text/plain", data: new TextEncoder().encode("other") } as const;
+    expect(await claimJob(pg.db, { ...filed, attachments: [other] }, NO_LIMIT)).toEqual(claimed);
+    expect(await jobAttachmentList(pg.db, claimed.job)).toEqual(listed);
+    const otherSha = createHash("sha256").update(other.data).digest("hex");
+    expect(await jobAttachment(pg.db, claimed.job, otherSha), "a file the claim does not name is never stored or served").toBeNull();
+    expect(await pg.db.select({ sha256: jobAttachments.sha256 }).from(jobAttachments).where(eq(jobAttachments.job, claimed.job))).toHaveLength(2);
+
+    const plain = await claimJob(pg.db, draft("No files"), NO_LIMIT);
+    expect(await jobAttachmentList(pg.db, plain.job)).toEqual([]);
+    expect(await jobAttachment(pg.db, plain.job, listed[0]!.sha256), "a file belongs to its own job only").toBeNull();
+    expect(JobDraft.safeParse({ ...filed, attachments: [{ ...mock, name: "../mock.png" }] }).success).toBe(false);
+    expect(JobDraft.safeParse({ ...filed, attachments: [{ ...mock, data: new Uint8Array() }] }).success).toBe(false);
+  });
 
   test("claimJob at capacity leaves the job queued with no turn", async () => {
     await claimJob(pg.db, draft("Take the slot"), NO_LIMIT);
