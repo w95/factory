@@ -794,3 +794,15 @@ describe("a sandbox that stopped answering", () => {
     expect(view.attempt).toBe(2);
   });
 });
+
+test("a checkpoint is one quiet row that counts the files it saved, worktrees included", () => {
+  const sha = "a".repeat(40);
+  const pushed = (files: number, worktrees: number[]) =>
+    at({ type: "checkpoint.pushed", payload: { turn_id: TURN, branch: "factory/d-abc-wip", sha, tree_sha: sha, files, worktrees: worktrees.map((n, i) => ({ branch: `factory/d-abc-wip-w${i}`, sha, files: n })) } }, "attempt");
+  const view = foldFeed(EMPTY_VIEW, [...claimed(), pushed(12, []), pushed(1, []), pushed(2, [3, 1])]);
+  expect(view.items.slice(-3)).toMatchObject([
+    { kind: "notice", turn: TURN, level: "info", text: "Checkpoint saved · 12 files" },
+    { kind: "notice", turn: TURN, level: "info", text: "Checkpoint saved · 1 file" },
+    { kind: "notice", turn: TURN, level: "info", text: "Checkpoint saved · 6 files · 2 worktrees" },
+  ]);
+});

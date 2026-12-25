@@ -760,6 +760,16 @@ export class FakeGitHub {
       if (!sha) throw new Refusal(404, "Not Found");
       return [200, { ref: `refs/heads/${branch}`, object: { sha, type: "commit" } }];
     }
+    if (method === "GET" && rest.startsWith("matching-refs/heads/")) {
+      const prefix = rest.slice("matching-refs/heads/".length);
+      const matching = [...this.refs].filter(([key]) => key.startsWith(`${repo}#${prefix}`)).map(([key, sha]) => ({ ref: `refs/heads/${key.slice(repo.length + 1)}`, object: { sha, type: "commit" } }));
+      return [200, matching.sort((a, b) => (a.ref < b.ref ? -1 : 1))];
+    }
+    if (method === "DELETE" && rest.startsWith("refs/heads/")) {
+      const key = `${repo}#${rest.slice("refs/heads/".length)}`;
+      if (!this.refs.delete(key)) throw new Refusal(422, "Reference does not exist");
+      return [204, undefined];
+    }
     const other = rest.match(/^refs?\/((?!heads\/).+)$/);
     if (other) return this.nonBranchRef(method, repo, `refs/${other[1]}`, body);
     if (method === "POST" && rest === "refs" && !String(body.ref).startsWith("refs/heads/")) return this.nonBranchRef(method, repo, String(body.ref), body);

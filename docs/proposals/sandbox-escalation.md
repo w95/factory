@@ -1,6 +1,6 @@
 # Proposal: sandbox size, checkpoints and the upgrade question
 
-Status: slices 1 and 3 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
+Status: slices 1, 3 and 4 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
 
 ## Why
 
@@ -97,7 +97,7 @@ An upgrade does not count against `MAX_ATTEMPTS`. A reply by issue comment or Sl
 
 "Upgrade and migrate the files" (slice 5) keeps the attempt, its branch and any PR, and needs a second sandbox inside the attempt. Its design waits for that slice.
 
-### 5. Checkpoints
+### 5. Checkpoints (built)
 
 A checkpoint is the workspace's change set, pushed by the Workflow side. The sandbox still holds no write credential.
 
@@ -110,6 +110,15 @@ A checkpoint is the workspace's change set, pushed by the Workflow side. The san
 - The `-wip` branches are deleted when the job merges, is stopped, or is pruned. A failed job keeps them, because that is when the saved work is needed.
 - The commit message carries `[skip ci]`.
 - The interval stretches from 5 minutes up to 15 as more jobs run, so checkpoints use at most about half of GitHub's write budget for the installation, and a PR push never waits behind one.
+
+Built in slice 4, with these additions. [turn-contract.md](../turn-contract.md) §4.2 and [architecture.md](../architecture.md) §5.11 have the rules.
+
+- A checkpoint commit carries a `Factory-Checkpoint: <job key>` trailer. The factory overwrites or deletes a `-wip` branch only when its head is such a commit made by the App, so a branch a person pushed, or another job's, is left alone.
+- A checkpoint passes the PR push's gates for secrets, `.github` paths and size, and is skipped whole when it fails one. Conflict markers are allowed, because the work is unfinished.
+- A checkpoint does not wait out a GitHub rate limit. It fails and the next interval tries again.
+- A worktree inside the main checkout is left out of the main set and saved as its own branch.
+- A stopped job is one a person stopped. A job whose PR was closed on GitHub keeps its branches until it is pruned, like any failed job.
+- Removal is retried every 5 minutes for an hour, then recorded as kept. Prune waits up to 24 hours for a removal that keeps failing.
 
 ### 6. Note when an agent raises a limit
 
@@ -125,8 +134,7 @@ If a turn's command line sets a memory limit above the factory's (for example `-
 
 ## Open questions
 
-1. **Change set limits.** `ChangeLimits` caps files and bytes. A checkpoint over the limit should be skipped and logged, not truncated.
-2. **Keeping the session.** When the agent asks for the upgrade, the old sandbox is alive, so its session files could be copied to the new one. Left out of the first version.
+1. **Keeping the session.** When the agent asks for the upgrade, the old sandbox is alive, so its session files could be copied to the new one. Left out of the first version.
 
 ## Build order
 
@@ -135,6 +143,6 @@ Each slice is one pull request and is useful alone.
 1. Sandbox size and pricing by size. **Built.**
 2. Memory limits: the `env` values and the factory skill rule.
 3. Frozen detection, and the question with "upgrade and start over" and "keep stopped". **Built.**
-4. Checkpoints to the `-wip` branch, linked worktrees included.
+4. Checkpoints to the `-wip` branch, linked worktrees included. **Built.**
 5. "Upgrade and migrate the files", and the agent's `request_larger_sandbox` tool.
 6. The Inbox note when an agent raises a limit.

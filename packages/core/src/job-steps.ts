@@ -227,7 +227,26 @@ export interface JobProgress {
   webhooks: { lastDeliveryAt: Date | null };
   /** The current attempt's running reactor failure, until a run that reaches a wait records reactor.recovered. A give-up is not here. */
   reactorFailure: ReactorFailure | null;
+  /** Loaded only for a merged or failed job, the stages that remove or keep the -wip branches. */
+  checkpoints: { unremoved: UnremovedCheckpoints | null };
 }
+
+/**
+ * The job's checkpoint.pushed facts, of any attempt, since its newest checkpoints.removed. `through`: the newest one's seq,
+ * which keys the removal that covers them; `branches`: every -wip branch they pushed.
+ */
+export interface UnremovedCheckpoints {
+  through: number;
+  at: Date;
+  branches: readonly string[];
+}
+
+/**
+ * The reactor tries a failed removal of the -wip branches again every `retryMs`, and past `giveUpMs` from when it was due
+ * records the branches kept, so a GitHub outage never keeps a settled job awake. Retention gives a removal `pruneGraceMs`
+ * past a job's prune time, then prunes it and leaves its branches.
+ */
+export const CHECKPOINT_REMOVAL = { retryMs: 5 * 60_000, giveUpMs: 60 * 60_000, pruneGraceMs: 24 * 3_600_000 } as const;
 
 export interface RunMemory {
   triedRetries: ReadonlySet<string>;
@@ -249,6 +268,8 @@ export interface RunMemory {
   main: MainRead | null;
   /** Upgrade requests whose size this run already saved on the repo, by request id. */
   repoPlans: ReadonlySet<string>;
+  /** This run's removal of the -wip branches failed, so the next try waits for a later run. */
+  checkpointRemoval: { failed: string } | null;
   runId: string;
 }
 
@@ -273,6 +294,7 @@ export const freshRunMemory = (runId = "local"): RunMemory => ({
   evidence: null,
   main: null,
   repoPlans: new Set(),
+  checkpointRemoval: null,
   runId,
 });
 
@@ -323,6 +345,8 @@ export type JobStep =
   | { kind: "start_checks"; sha: string }
   /** A person's upgrade on the sandbox question saves the picked size on the repo before the new attempt opens. */
   | { kind: "set_repo_plan"; plan: SandboxPlan; requestId: string; by: string }
+  /** `giveUpAt`: a removal that still fails then records every branch kept instead of trying again. */
+  | { kind: "remove_checkpoints"; cause: CheckpointRemovalCause; through: number; branches: readonly string[]; giveUpAt: Date }
   | { kind: "record"; fact: ReactorFact }
   /** `slot`: some decider waits for a slot, so the job queues for one as a follow-up whatever wait comes first. */
   | { kind: "wait"; until: Date | null; on: WaitReason; handover?: string; slot?: true };
@@ -342,6 +366,8 @@ export type ReactorFact =
   | { kind: "kept_stopped"; question: QuestionId };
 
 export type RetryRefusal = "pr_not_owned" | "close_refused" | "close_failed";
+
+export type CheckpointRemovalCause = "merged" | "stopped";
 
 type Wait = Extract<JobStep, { kind: "wait" }>;
 
@@ -1168,6 +1194,25 @@ export function decideChecks(p: JobProgress, reads: RunMemory, now: Date): JobSt
   return RUN_IS_OVER[status] ? { kind: "record", fact: { kind: "checks_lost", sha: head, status } } : wait(later(now, JOB_LIMITS.checksPollMs), "checks");
 }
 
+/** A stop removes the -wip branches; a failed job keeps them, whatever failed it, a Keep stopped answer or a PR closed on GitHub included. */
+function removalCauseOf(p: JobProgress): CheckpointRemovalCause | null {
+  if (p.job.stage === "merged") return "merged";
+  return p.job.stage === "failed" && p.job.stageCause === "stop" ? "stopped" : null;
+}
+
+/**
+ * Last of the deciders, so removing the -wip branches never waits ahead of a release, a settle or a watch. A live turn
+ * may still push a checkpoint, so the removal waits for it to end.
+ */
+export function decideCheckpoints(p: JobProgress, reads: RunMemory, now: Date): JobStep | null {
+  const unremoved = p.checkpoints.unremoved;
+  const cause = removalCauseOf(p);
+  if (!unremoved || !cause || hasStartedTurn(p)) return null;
+  if (reads.checkpointRemoval) return wait(later(now, CHECKPOINT_REMOVAL.retryMs), "effect");
+  const dueAt = Math.max(p.job.stageAt.getTime(), unremoved.at.getTime());
+  return { kind: "remove_checkpoints", cause, through: unremoved.through, branches: unremoved.branches, giveUpAt: new Date(dueAt + CHECKPOINT_REMOVAL.giveUpMs) };
+}
+
 type Decide = (p: JobProgress, reads: RunMemory, now: Date) => JobStep | null;
 
 export interface Decider {
@@ -1194,6 +1239,7 @@ export const DECIDERS: readonly Decider[] = [
   { name: "decideEffects", decide: decideEffects, held: decideHumanEffects },
   { name: "decideSourceNotes", decide: decideSourceNotes },
   { name: "decideWatchStep", decide: decideWatchStep },
+  { name: "decideCheckpoints", decide: decideCheckpoints },
 ];
 
 export function nextJobStep(p: JobProgress, reads: RunMemory, now: Date): JobStep {

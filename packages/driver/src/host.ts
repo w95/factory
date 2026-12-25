@@ -10,6 +10,7 @@ import {
   type ChangeLimits,
   ChangeSetRefused,
   ChangeSummary,
+  CheckpointSummary,
   type ControlMessage,
   driverCommand,
   DRIVER_PROTOCOL,
@@ -41,6 +42,27 @@ export type TurnInputFields = Omit<TurnInput, "protocol">;
 export function turnInputIssue(fields: TurnInputFields): string | null {
   const parsed = TurnInput.safeParse({ protocol: DRIVER_PROTOCOL, ...fields });
   return parsed.success ? null : z.prettifyError(parsed.error);
+}
+
+const WorktreeBranch = z.string().min(1).max(1_000);
+
+const CheckpointFile = z.strictObject({
+  main: ChangeSet,
+  worktrees: z.array(z.strictObject({ branch: WorktreeBranch, set: ChangeSet })),
+  skipped: z.array(z.strictObject({ branch: WorktreeBranch, reason: z.string().max(2_000) })),
+});
+
+/** The main workspace and each linked worktree, against one base. `branch` is the worktree's branch name, unslugged. */
+export interface CheckpointRead {
+  main: ChangeSet;
+  worktrees: { branch: string; set: ChangeSet }[];
+  skipped: { branch: string; reason: string }[];
+}
+
+export interface CheckpointOptions {
+  /** One budget the main workspace and every worktree share. */
+  limits?: ChangeLimits;
+  timeoutMs?: number;
 }
 
 export interface DriverBundle {
@@ -97,6 +119,8 @@ export interface DriverHost {
   /** The whole log, through the file API: buffered exec keeps only 256 KiB. */
   readLog(turn: TurnId): Promise<string>;
   changes(turn: TurnId, baseSha: string, limits?: ChangeLimits): Promise<{ set: ChangeSet; containsBase: boolean }>;
+  /** Never touches changes.json, which `changes` hands the PR push. A refused main workspace throws ChangeSetRefused. */
+  checkpoint(turn: TurnId, baseSha: string, opts?: CheckpointOptions): Promise<CheckpointRead>;
   /** Unparsed, for the store's gate to check. Null when nothing readable came back. */
   screenshots(turn: TurnId, claims: readonly ScreenshotClaim[]): Promise<unknown>;
   /** Runs a command once as the agent uid and resolves with its exit code. A failed exec throws, and the command may live on until stopCommand. */
@@ -245,6 +269,17 @@ export function driverHost(sandboxes: SandboxClient, sandboxId: SandboxId, opts:
       const set = ChangeSet.parse(JSON.parse(new TextDecoder().decode(await sandboxes.readFile(sandboxId, turnPaths(root, turn).changes))));
       if (set.baseSha !== baseSha || set.files.length !== summary.files) throw new Error(`changes.json for ${turn} does not match the command's summary`);
       return { set, containsBase: summary.contains_base };
+    },
+
+    async checkpoint(turn, baseSha, { limits = CHANGE_LIMITS, timeoutMs } = {}) {
+      const flags = ["--max-files", limits.maxFiles, "--max-bytes", limits.maxBytes, "--max-file-bytes", limits.maxFileBytes];
+      const out = await sandboxes.execOrThrow(sandboxId, await invoke("checkpoint", turn, baseSha, ...flags), timeoutMs === undefined ? {} : { timeoutMs });
+      const summary = CheckpointSummary.parse(JSON.parse(out.trim().split("\n").at(-1) ?? ""));
+      if ("refused" in summary) throw new ChangeSetRefused(summary.refused);
+      const read = CheckpointFile.parse(JSON.parse(new TextDecoder().decode(await sandboxes.readFile(sandboxId, turnPaths(root, turn).checkpoint))));
+      const matches = read.main.files.length === summary.files && read.worktrees.length === summary.worktrees && read.skipped.length === summary.skipped;
+      if (!matches || [read.main, ...read.worktrees.map((w) => w.set)].some((set) => set.baseSha !== baseSha)) throw new Error(`checkpoint.json for ${turn} does not match the command's summary`);
+      return read;
     },
 
     async screenshots(turn, claims) {

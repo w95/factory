@@ -33,6 +33,7 @@ export type Over = {
   checks?: Partial<JobProgress["checks"]>;
   webhooks?: JobProgress["webhooks"];
   reactorFailure?: JobProgress["reactorFailure"];
+  checkpoints?: JobProgress["checkpoints"];
 };
 
 export function progress(over: Over = {}): JobProgress {
@@ -58,6 +59,7 @@ export function progress(over: Over = {}): JobProgress {
     checks: { planned: false, started: new Map(), finished: new Set(), ...over.checks },
     webhooks: over.webhooks ?? { lastDeliveryAt: stageAt },
     reactorFailure: over.reactorFailure ?? null,
+    checkpoints: over.checkpoints ?? { unremoved: null },
   };
 }
 

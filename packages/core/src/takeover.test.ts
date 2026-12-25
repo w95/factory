@@ -91,6 +91,7 @@ describe("whom a step is for", () => {
       give_up_effect: { steps: [{ kind: "give_up_effect", effect: EFFECTS["merge_pr:auto"].effect, attempt: 6, error: "lost" }], origins: ["world"] },
       start_checks: { steps: [{ kind: "start_checks", sha: HEAD }], origins: ["world"] },
       set_repo_plan: { steps: [{ kind: "set_repo_plan", plan: "4c-8g", requestId: "r1", by: "user:u1" }], origins: ["human"] },
+      remove_checkpoints: { steps: [{ kind: "remove_checkpoints", cause: "merged", through: 9, branches: ["factory/d-j1-wip"], giveUpAt: now }], origins: ["world"] },
       wait: { steps: [{ kind: "wait", until: null, on: "driver" }], origins: ["world"] },
     };
     for (const [kind, { steps: fixtures, origins }] of Object.entries(STEPS)) {
@@ -121,6 +122,7 @@ describe("whom a step is for", () => {
       "decideEffects",
       "decideSourceNotes",
       "decideWatchStep",
+      "decideCheckpoints",
     ]);
     expect(DECIDERS.filter((d) => d.held).map((d) => [d.name, d.held])).toEqual([
       ["decidePr", steps.decideVerdict],

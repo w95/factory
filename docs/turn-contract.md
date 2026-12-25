@@ -704,6 +704,17 @@ The other facts come *before* their side effects. For example, the sandbox name 
 
 The task's `timeoutSeconds` is 4 h, which covers the deadline plus setup.
 
+**Checkpoints during `follow`.** While `streamTurn` runs, `startCheckpoints` (`apps/workflows/src/turn/checkpoint.ts`) saves the workspace to GitHub on a timer of its own, so a sandbox that freezes loses little work. The sandbox still holds no write credential.
+
+1. It waits `checkpointIntervalMs(jobs with a live turn)` (`packages/core/src/checkpoint.ts`): 5 minutes while few jobs run, stretching to 15 so all of them together stay inside `CHECKPOINT.hourlyWriteBudget` GitHub writes an hour. `timings.checkpoint` overrides the interval and the timeout.
+2. `takeCheckpoint` runs `host.checkpoint(turn, base)` against the base `openPr` would push onto (`loadPrHandoff`'s `base`). The read collects the main checkout as `changes` does and every linked git worktree, and writes only `checkpoint.json`, never `changes.json`.
+3. It pushes the main set to `factory/<key>-wip` and each worktree to `factory/<key>-wip-<slug>`, as one commit on base per branch, with the PR push's secrets gate. An unchanged workspace (the same digest as the last checkpoint this loop saved) makes no GitHub call, and a branch whose head already holds the set is left alone.
+4. When a commit was created, `recordCheckpoint` appends `checkpoint.pushed { turn_id, branch, sha, tree_sha, files, worktrees }` to the attempt stream, key `checkpoint:<turn>:<tree sha>` with the worktrees' trees folded in. It is unfenced: it never moves a stage, and a turn fact that loses the version race to it reloads and decides again.
+5. Each checkpoint is bounded by `CHECKPOINT.timeoutMs` (2 min). A failure, a refusal or a timeout is logged and skipped, and the next interval tries again.
+6. The `follow` step stops the loop in a `finally` before it acts on the stream's end. `stop()` aborts the wait and any checkpoint in flight and returns within a second, so a checkpoint never changes a turn's outcome or holds up its end, the frozen end included.
+
+A deps with no `checkpoints` builder (scratch workspaces, tests) takes none. The local factory takes them with `FACTORY_LOCAL_CHECKPOINT_INTERVAL_MS`, saved by a local stand-in for GitHub. The `-wip` branches are removed when the job merges, is stopped or is pruned; a failed job keeps them.
+
 #### 4.3 Streaming and ingesting
 
 ```ts

@@ -2,6 +2,7 @@ import { boardCard, type ControlReason, type HarnessId, inboxItemOf, type JobId,
 import { controlRequested, deliveryRecorded, jobArchived, prOpened } from "@factory/events";
 import { and, eq, lt, ne, type SQL, sql } from "drizzle-orm";
 import { loadBoardRow } from "./board";
+import { unremovedCheckpoints } from "./checkpoint-removal";
 import type { Db, Queryable, Tx } from "./pool";
 import { attempts, jobs, jobWakes, merges, prunedJobs, prunedTurns, retentionCursor, slackMessages, turns } from "./schema";
 import { slackNotifies } from "./slack-messages";
@@ -54,7 +55,8 @@ export async function saveRetentionCursor(db: Queryable, cursor: RetentionCursor
   await db.insert(retentionCursor).values(values).onConflictDoUpdate({ target: retentionCursor.id, set: values });
 }
 
-export type RetentionOutcome = "archived" | "pruned" | "kept" | "gone";
+/** `checkpoints`: due to be pruned, but its -wip branches are still on GitHub, so the caller removes them first and asks again. */
+export type RetentionOutcome = "archived" | "pruned" | "kept" | "gone" | "checkpoints";
 
 export function retainJob(db: Db, job: JobId, now: Date, policy: RetentionPolicy): Promise<RetentionOutcome> {
   return db.transaction(async (tx) => {
@@ -73,6 +75,7 @@ export function retainJob(db: Db, job: JobId, now: Date, policy: RetentionPolicy
         return "archived";
       case "prune":
         if (await slackCanStillResolve(tx, job)) return "kept";
+        if (await unremovedCheckpoints(tx, job)) return "checkpoints";
         await pruneJob(tx, job, step.awake);
         return "pruned";
     }

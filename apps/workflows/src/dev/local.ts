@@ -26,6 +26,7 @@ import { BuildWarmSnapshotInput, buildWarmSnapshot } from "../warm/build-warm-sn
 import { noCrash, parseSelfKill, selfKillAt } from "../turn/crash";
 import { FREEZE_PROBES, TURN_TIMINGS, type TurnDeps } from "../turn/deps";
 import { runTurn } from "../turn/run-turn";
+import { localFileCheckpoints } from "./local-checkpoints";
 import { seedReadyBaseSnapshot } from "./seed-base-snapshot";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -33,6 +34,8 @@ const FIXTURE = process.env.FACTORY_LOCAL_FIXTURE ?? `${REPO_ROOT}packages/testi
 const DELAY_MS = Number(process.env.FACTORY_LOCAL_AGENT_DELAY_MS ?? 400);
 /** A check that freezes a sandbox (`FREEZE_NEXT_FOLLOW_FILE`) sets this low to see the frozen end in seconds. */
 const PROBE_INTERVAL_MS = Number(process.env.FACTORY_LOCAL_PROBE_INTERVAL_MS ?? FREEZE_PROBES.intervalMs);
+/** Set: checkpoint every turn at this interval to a local stand-in for GitHub. Unset: no checkpoints. */
+const CHECKPOINT_INTERVAL_MS = process.env.FACTORY_LOCAL_CHECKPOINT_INTERVAL_MS ? Number(process.env.FACTORY_LOCAL_CHECKPOINT_INTERVAL_MS) : null;
 const GROUP = SandboxGroupId.parse("sbg-local000000000000000");
 const DRIVER_DIST = process.env.FACTORY_LOCAL_DRIVER_DIST ?? `${REPO_ROOT}packages/driver/dist`;
 /** Every task run is its own process, so the sandboxes live on disk where the next run finds them. */
@@ -51,6 +54,7 @@ async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Prom
     if (!(await baseSnapshotStore(database).findReady(hash, GROUP))) await seedReadyBaseSnapshot(database, hash, GROUP, "snp-local");
     const sandboxes = new SandboxClient(api as unknown as SandboxApi, { pollMs: 50 });
     const tasks = renderTasks("local-dev", process.env.FACTORY_WORKFLOW_SLUG ?? "local", { localDev: true });
+    const localCheckpoints = localFileCheckpoints(`${api.root}/checkpoints.json`);
     const driver = { bundle: loadDriverBundle(DRIVER_DIST), root: `${api.root}/factory`, credsRoot: `${api.root}/factory/creds` };
     const deps: TurnDeps = {
       db: database.db,
@@ -74,15 +78,16 @@ async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Prom
       },
       connections: connectionStore(database.db, sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY })),
       repoSecrets: (repo) => unsealRepoSecrets(database.db, sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY }), repo),
+      ...(CHECKPOINT_INTERVAL_MS !== null && { checkpoints: async () => localCheckpoints }),
       driver,
       workspace: { rootInSandbox: `${api.root}/workspace`, user: null },
       source: { mode: "scratch" },
       crash: noCrash,
       clock: () => new Date(),
-      timings: { ...TURN_TIMINGS, probes: { ...FREEZE_PROBES, intervalMs: PROBE_INTERVAL_MS } },
+      timings: { ...TURN_TIMINGS, probes: { ...FREEZE_PROBES, intervalMs: PROBE_INTERVAL_MS }, ...(CHECKPOINT_INTERVAL_MS !== null && { checkpoint: { intervalMs: CHECKPOINT_INTERVAL_MS } }) },
       log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "turn", msg, ...fields })),
     };
-    return await run(deps, { db: database.db, tasks, sandboxes, driver, turnDeps: async () => deps, prReader: async () => null });
+    return await run(deps, { db: database.db, tasks, sandboxes, driver, turnDeps: async () => deps, prReader: async () => null, ...(CHECKPOINT_INTERVAL_MS !== null && { checkpoints: async () => localCheckpoints }) });
   } finally {
     api.dispose();
     await database.end();

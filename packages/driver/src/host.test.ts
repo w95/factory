@@ -356,6 +356,114 @@ describe("DriverHost", () => {
     });
   });
 
+  describe("checkpoint", () => {
+    const gitAt = (cwd: string, ...args: string[]) => {
+      const run = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, stderr: "pipe", env: { ...process.env } });
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+      return run.stdout.toString().trim();
+    };
+    const b64 = (text: string) => Buffer.from(text).toString("base64");
+    const written = (path: string, text: string) => ({ path, mode: "100644" as const, contentBase64: b64(text) });
+    const limits = { maxFiles: 100, maxBytes: 10 * 1024 * 1024, maxFileBytes: 10 * 1024 * 1024 };
+
+    async function repoWithTurn(name: string) {
+      const at = `${api.root}/workspace/${name}`;
+      mkdirSync(at, { recursive: true });
+      gitAt(at, "init", "-q", "-b", "main");
+      writeFileSync(`${at}/a.txt`, "a\n");
+      gitAt(at, "add", "-A");
+      gitAt(at, "commit", "-q", "-m", "base");
+      const turn = newTurn();
+      await host.putInput(turn, fields(turn, { cwd: `/workspace/${name}` }));
+      return { at, turn, sha: gitAt(at, "rev-parse", "HEAD") };
+    }
+
+    test("the main workspace and every linked worktree come back against the same base, a nested worktree only as its own set", async () => {
+      const { at, turn, sha } = await repoWithTurn("cp-linked");
+      const beside = `${api.root}/workspace/cp-linked-feature`;
+      const nested = `${at}/.claude/worktrees/fix`;
+      const loose = `${api.root}/workspace/cp-linked-loose`;
+      gitAt(at, "worktree", "add", "-q", "-b", "feature/login", beside);
+      gitAt(at, "worktree", "add", "-q", "-b", "fix", nested);
+      gitAt(at, "worktree", "add", "-q", "--detach", loose);
+      writeFileSync(`${at}/a.txt`, "main\n");
+      writeFileSync(`${beside}/login.ts`, "export const login = 1;\n");
+      gitAt(beside, "add", "login.ts");
+      gitAt(beside, "commit", "-q", "-m", "login");
+      writeFileSync(`${nested}/a.txt`, "fixed\n");
+      rmSync(`${loose}/a.txt`);
+
+      const read = await host.checkpoint(turn, sha, { limits });
+
+      expect(read.main).toEqual({ baseSha: sha, truncated: false, markers: [], files: [written("a.txt", "main\n")] });
+      expect(read.worktrees).toEqual([
+        { branch: expect.stringMatching(/^detached-[0-9a-f]{12}$/), set: { baseSha: sha, truncated: false, markers: [], files: [{ path: "a.txt", deleted: true }] } },
+        { branch: "feature/login", set: { baseSha: sha, truncated: false, markers: [], files: [written("login.ts", "export const login = 1;\n")] } },
+        { branch: "fix", set: { baseSha: sha, truncated: false, markers: [], files: [written("a.txt", "fixed\n")] } },
+      ]);
+      expect(read.skipped).toEqual([]);
+      expect(existsSync(turnPaths(root, turn).changes), "changes.json is the PR push's alone").toBe(false);
+    });
+
+    test("a removed, a submodule-holding or an over-budget worktree is skipped with its reason, and the others still come back", async () => {
+      const { at, turn, sha } = await repoWithTurn("cp-skipped");
+      const gone = `${api.root}/workspace/cp-skipped-gone`;
+      const sub = `${api.root}/workspace/cp-skipped-sub`;
+      const big = `${api.root}/workspace/cp-skipped-big`;
+      const fine = `${api.root}/workspace/cp-skipped-fine`;
+      for (const [branch, path] of [["gone", gone], ["sub", sub], ["big", big], ["fine", fine]] as const) gitAt(at, "worktree", "add", "-q", "-b", branch, path);
+      rmSync(gone, { recursive: true });
+      mkdirSync(`${sub}/vendor/lib`, { recursive: true });
+      gitAt(`${sub}/vendor/lib`, "init", "-q", "-b", "main");
+      writeFileSync(`${sub}/vendor/lib/x.txt`, "x\n");
+      gitAt(`${sub}/vendor/lib`, "add", "-A");
+      gitAt(`${sub}/vendor/lib`, "commit", "-q", "-m", "lib");
+      writeFileSync(`${at}/one.txt`, "1\n");
+      writeFileSync(`${at}/two.txt`, "2\n");
+      for (const name of ["b1", "b2", "b3"]) writeFileSync(`${big}/${name}.txt`, `${name}\n`);
+      writeFileSync(`${fine}/f.txt`, "f\n");
+
+      const read = await host.checkpoint(turn, sha, { limits: { ...limits, maxFiles: 4 } });
+
+      expect(read.main.files.map((file) => file.path)).toEqual(["one.txt", "two.txt"]);
+      expect(read.worktrees).toEqual([{ branch: "fine", set: { baseSha: sha, truncated: false, markers: [], files: [written("f.txt", "f\n")] } }]);
+      expect(read.skipped).toEqual([
+        { branch: "big", reason: expect.stringMatching(/^over the budget/) },
+        { branch: "gone", reason: expect.stringMatching(/^prunable: /) },
+        { branch: "sub", reason: expect.stringMatching(/^refused: .*submodule entries.*vendor\/lib/) },
+      ]);
+    });
+
+    test("the files of every set count against one budget: a main workspace that fills it leaves none for a worktree", async () => {
+      const { at, turn, sha } = await repoWithTurn("cp-budget");
+      const other = `${api.root}/workspace/cp-budget-other`;
+      gitAt(at, "worktree", "add", "-q", "-b", "other", other);
+      writeFileSync(`${at}/main.txt`, "m".repeat(600));
+      writeFileSync(`${other}/other.txt`, "o".repeat(600));
+
+      const read = await host.checkpoint(turn, sha, { limits: { ...limits, maxBytes: 1000 } });
+
+      expect(read.main.files.map((file) => file.path)).toEqual(["main.txt"]);
+      expect(read.worktrees).toEqual([]);
+      expect(read.skipped).toEqual([{ branch: "other", reason: expect.stringMatching(/^over the budget/) }]);
+      expect((await host.checkpoint(turn, sha, { limits: { ...limits, maxBytes: 2000 } })).worktrees.map((w) => w.branch)).toEqual(["other"]);
+    });
+
+    test("a main workspace git refuses throws ChangeSetRefused, and a driver without the command throws", async () => {
+      const { at, turn, sha } = await repoWithTurn("cp-refused");
+      mkdirSync(`${at}/vendor/lib`, { recursive: true });
+      gitAt(`${at}/vendor/lib`, "init", "-q", "-b", "main");
+      writeFileSync(`${at}/vendor/lib/x.txt`, "x\n");
+      gitAt(`${at}/vendor/lib`, "add", "-A");
+      gitAt(`${at}/vendor/lib`, "commit", "-q", "-m", "lib");
+      await expect(host.checkpoint(turn, sha)).rejects.toBeInstanceOf(ChangeSetRefused);
+
+      const older = { ...bundle, sha12: "01d0d01d0d01", driver: bundle.driver.replaceAll('case "checkpoint":', 'case "not-yet-a-command":') };
+      expect(older.driver).not.toBe(bundle.driver);
+      await expect(driverHost(sandboxes, sandboxId, { bundle: older, root }).checkpoint(turn, sha)).rejects.toThrow(/usage: driver\.mjs/);
+    });
+  });
+
   test("screenshots hands back what the sandbox wrote for the claimed files, unparsed, and null when nothing readable came back", async () => {
     const turn = newTurn();
     await host.putInput(turn, fields(turn));

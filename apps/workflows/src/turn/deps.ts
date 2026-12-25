@@ -1,6 +1,7 @@
 import type { ConnectionMethod, LoginProviderId, McpServerName, ProviderId, ProvisionHash, RepoFullName, SandboxGroupId, TaskStarter, TurnId, TurnOutcome } from "@factory/core";
 import type { ConnectionSecret, Db, RepoSecret } from "@factory/db";
-import type { DriverHostOptions } from "@factory/driver/host";
+import type { DriverHostOptions, HandedSecret } from "@factory/driver/host";
+import type { Checkpoints } from "@factory/github";
 import type { NetworkPolicy, SandboxClient } from "@factory/sandbox";
 import type { CrashHook } from "./crash";
 
@@ -13,6 +14,8 @@ export interface TurnTimings {
   setupMs: number;
   /** Absent: `FREEZE_PROBES`. */
   probes?: FreezeProbes;
+  /** Absent: `checkpointIntervalMs` of the jobs running, and `CHECKPOINT.timeoutMs`. */
+  checkpoint?: { intervalMs?: number; timeoutMs?: number };
 }
 
 export interface FreezeProbes {
@@ -82,6 +85,8 @@ export interface TurnDeps {
   /** Absent where no gateway runs, such as a test that needs none. */
   mcp?: McpAccess;
   connections: ConnectionStore;
+  /** Saves a running turn's workspace to its job's -wip branches. Absent, or null for this turn: no checkpoints. */
+  checkpoints?: (turn: TurnId, handed: readonly HandedSecret[]) => Promise<Checkpoints | null>;
   /** The repo's saved secrets, unsealed. Only the setup step reads them. */
   repoSecrets: (repo: RepoFullName) => Promise<RepoSecret[]>;
   driver: DriverHostOptions;

@@ -12,6 +12,7 @@ import {
   commandStarted,
   checksFinished,
   checksStarted,
+  checkpointPushed,
   controlDelivered,
   controlRequested,
   controlSettled,
@@ -46,6 +47,7 @@ import {
   reactorRecovered,
   sandboxAttached,
   sandboxReleased,
+  checkpointsRemoved,
   sandboxReleaseRequested,
   sandboxReserved,
   turnEnded,
@@ -112,6 +114,7 @@ export const OWNERS: ReadonlyMap<string, string> = new Map([
   ...[jobStageChanged, jobStageRefused].map((spec) => [spec.type, "moveStage"] as const),
   ...[prOpened, prFailed].map((spec) => [spec.type, "recordPrResult"] as const),
   [prPushing.type, "recordPrHead"],
+  [checkpointPushed.type, "recordCheckpoint"],
   ...[prRetryRequested, answerRecorded, controlRequested, revertRetryRequested, mergeApproved, attemptRetryRequested, driverChanged, attentionDismissed, commandRequested].map(
     (spec) => [spec.type, "recordIntent"] as const,
   ),
@@ -138,6 +141,7 @@ export const OWNERS: ReadonlyMap<string, string> = new Map([
   [repoSecretRemoved.type, "deleteRepoSecret"],
   [repoSecretChecksChanged.type, "setRepoSecretChecks"],
   [jobArchived.type, "retainJob"],
+  [checkpointsRemoved.type, "recordCheckpointsRemoved"],
 ]);
 
 /**

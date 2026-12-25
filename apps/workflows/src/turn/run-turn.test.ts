@@ -1,8 +1,11 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { actorOf, BaseSnapshotBuildId, sandboxAskMoveId, McpServerName, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
 import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, mcpTurnToken, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { type DriverBundle, loadDriverBundle, spentAuth, StoredTurnInput, TurnInput, turnPaths } from "@factory/driver/host";
 import { turnRequested } from "@factory/events";
+import type { Checkpoints } from "@factory/github";
 import { baseProvision, type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { describeDb, FAKE_ACP_AGENT, freshDatabase, GitHttpRepo, LocalSandboxApi, NO_LIMIT, started, type Started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -17,6 +20,7 @@ import type { TurnDeps, TurnTimings } from "./deps";
 import { jobPolicy, turnCredential } from "./connection";
 import { runTurn, type TurnResult } from "./run-turn";
 import { connectionStore } from "../services";
+import { localFileCheckpoints } from "../dev/local-checkpoints";
 import { seedReadyBaseSnapshot } from "../dev/seed-base-snapshot";
 
 const OWNER = { actor: actorOf("owner"), role: "owner" } as const;
@@ -1609,6 +1613,129 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         expect(await runTurn(s.deps, s.claimed.turn, run("trn-wb-lost"))).toEqual({ turnId: s.claimed.turn, outcome: "failed_lost" });
         expect(killed).toBe(true);
         expect((await unsealConnection(pg.db, LLM_KEY, "codex"))?.secret, "the refreshed file is sealed back").toEqual({ method: "subscription", authFile: readFileSync(refreshed, "utf8") });
+      },
+      TIMEOUT,
+    );
+  });
+
+  describe("checkpoints while the turn runs", () => {
+    const CHECKPOINT_TIMINGS: TurnTimings = { ...FAST_TIMINGS, checkpoint: { intervalMs: 150, timeoutMs: 30_000 } };
+
+    function recording(push?: Checkpoints["push"]) {
+      const pushes: string[] = [];
+      const stored = localFileCheckpoints(`${mkdtempSync(`${tmpdir()}/factory-checkpoints-`)}/heads.json`);
+      const github: Checkpoints = {
+        push: async (input) => {
+          pushes.push(input.branch);
+          return (push ?? stored.push)(input);
+        },
+        remove: stored.remove,
+      };
+      return { pushes, checkpoints: async () => github };
+    }
+
+    const logging = () => {
+      const logged: { msg: string; fields: Record<string, unknown> | undefined }[] = [];
+      return { logged, log: (msg: string, fields?: Record<string, unknown>) => void logged.push({ msg, fields }) };
+    };
+
+    /** The agent's work: a file in the checkout as soon as the driver runs, so every checkpoint finds the same change. */
+    async function editingScenario(over: Partial<TurnDeps>, opts: { agentDelayMs?: number; sandboxApi?: SandboxApi } = {}) {
+      const s = await scenario({ timings: CHECKPOINT_TIMINGS, ...over }, { agentDelayMs: 40, ...opts });
+      s.deps.crash = async (at) => {
+        if (at !== "after-driver-start") return;
+        const p = await loadTurnProgress(pg.db, s.claimed.turn);
+        writeFileSync(`${api.root}/workspace/${p.job.key}/notes.txt`, "work in progress\n");
+      };
+      return s;
+    }
+
+    const checkpointFacts = async (s: Scenario) => (await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt))).filter((e) => e.type === "checkpoint.pushed");
+    const checkpointExecs = (from: number) => api.execs.slice(from).filter((command) => command.includes(" 'checkpoint' "));
+
+    test(
+      "a checkpoint is taken on the timer and recorded once, and an unchanged workspace makes no second push",
+      async () => {
+        const { logged, log } = logging();
+        const github = recording();
+        const execs = api.execs.length;
+        const s = await editingScenario({ checkpoints: github.checkpoints, log });
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-checkpoint"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        const key = (await loadTurnProgress(pg.db, s.claimed.turn)).job.key;
+        expect(checkpointExecs(execs).length, "the timer read the workspace more than once").toBeGreaterThan(1);
+        expect(github.pushes, "one push: the later reads found the same workspace").toEqual([`factory/${key}-wip`]);
+        const facts = await checkpointFacts(s);
+        expect(facts.map((f) => f.payload)).toEqual([{ turn_id: s.claimed.turn, branch: `factory/${key}-wip`, sha: expect.stringMatching(/^[0-9a-f]{40}$/), tree_sha: expect.stringMatching(/^[0-9a-f]{40}$/), files: 1, worktrees: [] }]);
+        const taken = logged.filter((l) => l.msg === "checkpoint").map((l) => l.fields?.taken);
+        expect(taken.filter((t) => t === "pushed")).toHaveLength(1);
+        expect(taken.slice(taken.indexOf("pushed") + 1).length, "later checkpoints found the same workspace").toBeGreaterThan(0);
+        expect(new Set(taken.filter((t) => t !== "pushed"))).toEqual(new Set(["unchanged"]));
+        const shape = (await eventsWithoutMessageParts(s.claimed)).filter((line) => line.startsWith("attempt")).map((line) => line.split(" ").at(-1));
+        expect(shape.indexOf("checkpoint.pushed")).toBeGreaterThan(shape.indexOf("turn.started"));
+        expect(shape.indexOf("checkpoint.pushed")).toBeLessThan(shape.indexOf("turn.ended"));
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a checkpoint that throws is logged and skipped, and the turn ends as it would have",
+      async () => {
+        const { logged, log } = logging();
+        const failing = recording(() => Promise.reject(new Error("GitHub is down")));
+        const s = await editingScenario({ checkpoints: failing.checkpoints, log });
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-checkpoint-throws"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        expect(failing.pushes.length, "a failed push is tried again on the next interval").toBeGreaterThan(1);
+        expect(logged.some((l) => l.msg === "the checkpoint push failed")).toBe(true);
+        expect(await checkpointFacts(s)).toEqual([]);
+
+        const broken = await editingScenario({ checkpoints: () => Promise.reject(new Error("no App credentials")), log });
+        expect(await runTurn(broken.deps, broken.claimed.turn, run("trn-checkpoint-builder-throws"))).toEqual({ turnId: broken.claimed.turn, outcome: "done" });
+        expect(logged.some((l) => l.msg === "the checkpoint failed; the next one tries again")).toBe(true);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a checkpoint that hangs is cut by its timeout, and stop() does not wait for one in flight",
+      async () => {
+        const { logged, log } = logging();
+        const hanging = recording(() => new Promise(() => {}));
+        const s = await editingScenario({ checkpoints: hanging.checkpoints, log, timings: { ...CHECKPOINT_TIMINGS, checkpoint: { intervalMs: 100, timeoutMs: 300 } } });
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-checkpoint-times-out"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        expect(logged.some((l) => l.msg === "the checkpoint timed out; the next one tries again")).toBe(true);
+
+        const stuck = recording(() => new Promise(() => {}));
+        const slow = await editingScenario({ checkpoints: stuck.checkpoints, timings: { ...CHECKPOINT_TIMINGS, checkpoint: { intervalMs: 100, timeoutMs: 10 * 60_000 } } });
+        const started = Date.now();
+        expect(await runTurn(slow.deps, slow.claimed.turn, run("trn-checkpoint-hangs"))).toEqual({ turnId: slow.claimed.turn, outcome: "done" });
+        expect(stuck.pushes.length, "one push hung for the rest of the turn").toBe(1);
+        expect(Date.now() - started, "the turn's end did not wait out the hung push").toBeLessThan(20_000);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "with no checkpoints dep the turn never reads a checkpoint",
+      async () => {
+        const execs = api.execs.length;
+        const s = await editingScenario({});
+        expect(s.deps.checkpoints).toBeUndefined();
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-no-checkpoints"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        expect(checkpointExecs(execs)).toEqual([]);
+        expect(await checkpointFacts(s)).toEqual([]);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a frozen sandbox still ends the turn failed_sandbox frozen while a checkpoint hangs on it",
+      async () => {
+        const stuck = recording(() => new Promise(() => {}));
+        const s = await editingScenario({ checkpoints: stuck.checkpoints, timings: { ...CHECKPOINT_TIMINGS, checkpoint: { intervalMs: 20, timeoutMs: 10 * 60_000 } } }, { agentDelayMs: 0 });
+        api.freezeOnNextFollow();
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-checkpoint-frozen"))).toEqual({ turnId: s.claimed.turn, outcome: "failed_sandbox" });
+        const ended = (await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt))).filter((e) => e.type === "turn.ended");
+        expect(ended.map((e) => e.payload)).toEqual([{ turn_id: s.claimed.turn, outcome: "failed_sandbox", last_seq: expect.any(Number), cost_usd: expect.anything(), reason: "frozen" }]);
       },
       TIMEOUT,
     );
