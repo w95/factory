@@ -41,6 +41,28 @@ describe("agentEnv", () => {
   });
 });
 
+describe("agentEnv and the sandbox's memory limits", () => {
+  const input: TurnInput = { ...base, harness: "codex", auth: { kind: "api_key", value: KEY } };
+  const MEMORY = { FACTORY_SANDBOX_MEMORY_MB: "8192", FACTORY_SANDBOX_CPUS: "4", NODE_OPTIONS: "--max-old-space-size=7680", JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=90", GOMEMLIMIT: "7680MiB" };
+
+  test("the agent gets every memory variable the sandbox set, and nothing else from the driver's env", () => {
+    const env = agentEnv(HARNESS_PROFILES.codex, input, null, "/c", { PATH: "/usr/bin", ...MEMORY, SECRET_X: "hunter2" });
+    expect(env).toMatchObject(MEMORY);
+    expect(env.SECRET_X).toBeUndefined();
+    expect(Object.values(env)).not.toContain("hunter2");
+  });
+
+  test("a sandbox that set none, or set one empty, gives the agent none", () => {
+    const env = agentEnv(HARNESS_PROFILES.codex, input, null, "/c", { PATH: "/usr/bin", GOMEMLIMIT: "" });
+    expect(Object.keys(env).filter((name) => name in MEMORY)).toEqual([]);
+  });
+
+  test("a harness's own env wins over a memory variable of the same name", () => {
+    const profile = { ...HARNESS_PROFILES.codex, env: (creds: string) => ({ ...HARNESS_PROFILES.codex.env(creds), NODE_OPTIONS: "--harness-own" }) };
+    expect(agentEnv(profile, input, null, "/c", { ...MEMORY }).NODE_OPTIONS).toBe("--harness-own");
+  });
+});
+
 describe("agentEnv for Claude on its own credential", () => {
   const TOKEN = `sk-ant-oat01-${"Tk_9-".repeat(16)}`;
   const ANTHROPIC_KEY = "sk-ant-api03-not-a-real-key-0000";
