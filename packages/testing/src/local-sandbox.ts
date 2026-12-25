@@ -121,6 +121,10 @@ export class LocalSandboxApi {
     this.failExec += n;
   }
 
+  envOf(sandboxId: string): Record<string, string> {
+    return this.env.get(sandboxId) ?? {};
+  }
+
   async create(input: { name?: string; env?: Record<string, string>; plan?: string }) {
     const id = `sbx-${randomBytes(10).toString("hex")}`;
     this.plans.set(id, input.plan ?? null);

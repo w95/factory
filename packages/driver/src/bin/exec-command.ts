@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { constants } from "node:os";
+import { sandboxMemoryEnvOf } from "./memory-env";
 import { stopMarked } from "./processes";
 import type { AgentUser } from "./shell";
 
@@ -60,7 +61,7 @@ export async function execCommand(command: ExecCommand, user: AgentUser | null, 
   const wall = String(command.wallMs / 1_000);
   const child = spawn("timeout", ["-k", String(KILL_GRACE_SECONDS), wall, "bash", "-c", ENTER, "exec-command", command.workspace, command.text], {
     cwd: "/",
-    env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: user?.home ?? process.env.HOME ?? "/", FACTORY_COMMAND: command.id },
+    env: { ...sandboxMemoryEnvOf(process.env), PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: user?.home ?? process.env.HOME ?? "/", FACTORY_COMMAND: command.id },
     stdio: ["ignore", "pipe", "pipe"],
     ...(user ? { uid: user.uid, gid: user.gid } : {}),
   });

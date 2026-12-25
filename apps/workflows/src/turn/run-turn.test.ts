@@ -198,6 +198,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
       const reserved = (await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt))).find((e) => e.type === "sandbox.reserved");
       expect(reserved?.payload, "a repo with no recipe writes no recipe key, and the factory default size is pinned").toEqual({ name: expect.any(String), plan: "2c-4g" });
       expect(api.plans.get(api.created.at(-1)!), "the sandbox is created at the pinned size").toBe("2c-4g");
+      expect(api.envOf(api.created.at(-1)!), "build tools are told the size and given the most memory it allows").toMatchObject({ FACTORY_SANDBOX_MEMORY_MB: "4096", FACTORY_SANDBOX_CPUS: "2", NODE_OPTIONS: "--max-old-space-size=3328", JAVA_TOOL_OPTIONS: "-Xmx3328m", GOMEMLIMIT: "3328MiB" });
     },
     TIMEOUT,
   );

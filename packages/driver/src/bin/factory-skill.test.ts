@@ -16,7 +16,7 @@ test("a sandbox with no factory skill gets the skill and the Claude plugin manif
   installFactorySkill(root);
   const skill = readFileSync(factorySkillPath(root), "utf8");
   expect(skill.startsWith("---\nname: factory\ndescription: ")).toBe(true);
-  for (const rule of ["Call `report_stage` each time your stage changes", "`waiting`, one concrete question, and 2 or 3 options", "## Prove it works before request_pr", "`agent-browser screenshot <path>`", "load the `poteto-mode` skill", "Anything under `.github/`.", `\`${RECIPE_PATH}\``]) {
+  for (const rule of ["Call `report_stage` each time your stage changes", "`waiting`, one concrete question, and 2 or 3 options", "## Prove it works before request_pr", "`agent-browser screenshot <path>`", "load the `poteto-mode` skill", "Never raise a memory limit yourself", "Anything under `.github/`.", `\`${RECIPE_PATH}\``]) {
     expect(skill).toContain(rule);
   }
   expect(statSync(factorySkillPath(root)).mode & 0o777).toBe(0o644);
