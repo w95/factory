@@ -1,5 +1,5 @@
 import type { InboxItem, InboxKind, JobActions } from "@factory/core";
-import { asksAboutSandbox, failedReasonOf } from "../jobs/job-status";
+import { asksAboutSandbox, failedReasonOf, sandboxCauseOf } from "../jobs/job-status";
 import { CircleAlertIcon, GitPullRequestIcon, HandIcon, type LucideIcon, MemoryStickIcon, MessageCircleQuestionIcon, OctagonAlertIcon, PauseIcon, TriangleAlertIcon } from "lucide-react";
 
 export type Tone = "neutral" | "primary" | "info" | "warning" | "destructive";
@@ -33,7 +33,7 @@ export function reasonOf(item: InboxItem): string {
   const attention = item.card.attention;
   switch (item.kind) {
     case "question":
-      if (asksAboutSandbox(item.card)) return "Sandbox froze";
+      if (asksAboutSandbox(item.card)) return sandboxCauseOf(item.card) === "agent_request" ? "Wants a larger sandbox" : "Sandbox froze";
       return attention?.kind === "pr_failed" ? "No PR" : "Question";
     case "review":
       return attention?.kind === "would_merge" ? "Would merge" : "Handed over";

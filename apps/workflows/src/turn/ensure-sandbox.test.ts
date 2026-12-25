@@ -47,6 +47,8 @@ const progress = (key: string): TurnProgress => ({
     prSettled: false,
     lastReport: null,
     baseRefresh: null,
+    sandboxRequest: null,
+    endReason: null,
   },
 });
 

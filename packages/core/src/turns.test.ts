@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { turnPrompt } from "./prompts";
 import { controlIdOf } from "./controls";
 import { AttemptNumber, JobId, RepoFullName, SandboxId, TurnId } from "./ids";
-import { asksSandboxQuestion, canTurnTransition, isTerminalTurn, TURN_KINDS, nextTurnStep, OUTCOMES, outcomeOf, StopReason, TURN_STATES, turnEndMove, TurnOutcome, type TurnProgress, type TurnState } from "./turns";
+import { STAGE_TRANSITIONS } from "./stages";
+import { asksSandboxQuestion, canTurnTransition, endReasonOf, isTerminalTurn, TURN_KINDS, nextTurnStep, OUTCOMES, outcomeOf, StopReason, TURN_STATES, turnEndMove, TurnOutcome, type TurnProgress, type TurnState } from "./turns";
 
 const allowed: [TurnState, TurnState][] = [
   ["pending", "running"],
@@ -80,6 +81,8 @@ describe("turn outcomes", () => {
         prSettled: false,
         lastReport: "verifying",
         baseRefresh: null,
+        sandboxRequest: null,
+        endReason: null,
       },
     };
     expect(nextTurnStep(ended)).toEqual({ kind: "finished", outcome: "interrupted" });
@@ -120,5 +123,18 @@ describe("turnEndMove", () => {
       expect(turnEndMove(outcome, "frozen"), outcome).toEqual(turnEndMove(outcome, null));
     }
     expect(asksSandboxQuestion("failed_sandbox", null)).toBe(false);
+  });
+
+  test("a done turn after the agent asked for a larger sandbox moves the job to waiting with cause sandbox", () => {
+    expect(turnEndMove("done", "agent_request")).toEqual({ stage: "waiting", cause: "sandbox" });
+    for (const outcome of TurnOutcome.options.filter((o) => o !== "done")) {
+      expect(asksSandboxQuestion(outcome, "agent_request"), outcome).toBe(false);
+      expect(turnEndMove(outcome, "agent_request"), outcome).toEqual(turnEndMove(outcome, null));
+    }
+    expect(endReasonOf("done", { sandboxRequest: { seq: 4, reason: "oom" } })).toBe("agent_request");
+    expect(endReasonOf("failed_agent", { sandboxRequest: { seq: 4, reason: "oom" } })).toBeNull();
+    expect(endReasonOf("done", { sandboxRequest: null })).toBeNull();
+    expect(STAGE_TRANSITIONS.implementing.sandbox).toEqual(["waiting"]);
+    expect(STAGE_TRANSITIONS.pr.sandbox, "a pr-stage job is never asked: its turn ends as a plain done").toBeUndefined();
   });
 });

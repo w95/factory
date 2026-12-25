@@ -69,6 +69,27 @@ describeDb("recordCheckpoint on Postgres", () => {
     ]);
   });
 
+  test("the base and each worktree's own branch and path are recorded, so a migrate can restore them; a path past the limit is left out", async () => {
+    const at = { branch: worktreeCheckpointBranch("FAC-1", "feature/login"), sha: "e".repeat(40), treeSha: "f".repeat(40), files: 1, name: "feature/login", path: "/workspace/FAC-1-login" };
+    const long = { ...at, branch: worktreeCheckpointBranch("FAC-1", "long"), treeSha: "8".repeat(40), name: "long", path: `/workspace/${"x".repeat(400)}` };
+    const f = await fact({ baseSha: "c".repeat(40), worktrees: [at, long] });
+    expect(await recordCheckpoint(pg.db, f)).toBe("recorded");
+    expect((await checkpoints(f)).map((r) => r.payload)).toEqual([
+      {
+        turn_id: f.turn,
+        branch: "factory/FAC-1-wip",
+        sha: "a".repeat(40),
+        tree_sha: "b".repeat(40),
+        files: 3,
+        base_sha: "c".repeat(40),
+        worktrees: [
+          { branch: "factory/FAC-1-wip-feature-login", sha: "e".repeat(40), files: 1, name: "feature/login", path: "/workspace/FAC-1-login" },
+          { branch: "factory/FAC-1-wip-long", sha: "e".repeat(40), files: 1 },
+        ],
+      },
+    ]);
+  });
+
   test("nothing pushed is nothing to record", async () => {
     const f = await fact({ main: null });
     await expect(recordCheckpoint(pg.db, f)).rejects.toThrow("pushed nothing");

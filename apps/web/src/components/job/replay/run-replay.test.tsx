@@ -342,3 +342,43 @@ describe("a sandbox that stopped answering in the activity log", () => {
     expect(text(render(upgraded))).toContain("octocat moved the job to a larger sandbox (4 CPU, 8 GB), after attempt 1 ended: the sandbox stopped answering. The repository keeps that size for its later jobs.");
   });
 });
+
+describe("an agent's request for a larger sandbox in the activity log", () => {
+  const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;|&rsquo;/g, "'").replace(/&quot;/g, '"');
+  const SHA = "c".repeat(40);
+  const asked = (): FeedEvent[] => [
+    ...running(),
+    at({ type: "larger_sandbox.requested", payload: { reason: "The test run is killed for memory." } }),
+    at({ type: "turn.ended", payload: { turn_id: TURN, outcome: "done", last_seq: 7, cost_usd: null, reason: "agent_request" } }),
+    at({ type: "job.stage_changed", payload: { from: "implementing", to: "waiting", cause: "sandbox", move_id: sandboxAskMoveId(TURN), at: new Date(T0).toISOString() } }, "job"),
+  ];
+
+  test("reads the request with its reason, the turn's end and the question the factory asks", () => {
+    const html = text(render(foldFeed(EMPTY_VIEW, asked())));
+    expect(html).toContain("The agent asked for a larger sandbox and ended its turn.");
+    expect(html).toContain("The test run is killed for memory.");
+    expect(html).toContain("Turn 1 ended: the agent asked for a larger sandbox");
+    expect(html).toContain("The factory asks whether to move the job to a larger sandbox, continue on this size, or keep the job stopped.");
+  });
+
+  test("Keep stopped names the request, and a migrate's attempt says what it starts with and what was restored", () => {
+    const events = asked();
+    const kept = foldFeed(EMPTY_VIEW, [...events, at({ type: "job.stage_changed", payload: { from: "waiting", to: "failed", cause: "sandbox", move_id: sandboxKeptStoppedMoveId(sandboxQuestionId(TURN)), at: new Date(T0).toISOString() } }, "job")]);
+    expect(text(render(kept))).toContain("kept stopped after the agent asked for a larger sandbox");
+    const again = asked();
+    const migrated = foldFeed(EMPTY_VIEW, [
+      ...again,
+      at({ type: "attempt.started", payload: { retry: {
+        of: AttemptNumber.parse(1), by: ME, request_id: crypto.randomUUID(), note: null,
+        failure: { cause: "sandbox", outcome: "done", at: new Date(T0 + 4 * 60_000).toISOString() },
+        pr: null, spendUsd: 0, keepSandboxUntil: new Date(T0).toISOString(), upgrade: { from: "2c-4g", to: "4c-8g", cause: "agent_request", reason: "The test run is killed for memory." },
+        migrate: { at: new Date(T0).toISOString(), base_sha: SHA, main: { branch: "factory/d-abc-wip", sha: SHA }, worktrees: [{ branch: "factory/d-abc-wip-docs", sha: SHA, name: "docs", path: "/workspace/docs" }] },
+      } } }),
+      at({ type: "workspace.prepared", payload: { path: "/workspace", base_sha: SHA, mode: "clone", restore: { main: "restored", worktrees: [{ name: "docs", path: "/elsewhere/docs", restored: false, why: "outside_workspace" }] } } }),
+    ]);
+    const html = text(render(migrated));
+    expect(html).toContain("octocat moved the job to a larger sandbox (4 CPU, 8 GB) with the files of its last checkpoint, after attempt 1 ended: the agent asked for a larger sandbox.");
+    expect(html).toContain("The new attempt starts on a fresh branch with the files saved 4 minutes before attempt 1 stopped and 1 linked worktree.");
+    expect(html).toContain("Restored the saved files as uncommitted changes · 1 worktree not: docs (outside the workspace).");
+  });
+});

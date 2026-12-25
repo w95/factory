@@ -33,6 +33,10 @@ export const PrRequest = z.strictObject({
 });
 export type PrRequest = z.infer<typeof PrRequest>;
 
+/** The arguments of the report MCP server's request_larger_sandbox tool. The sandbox question keeps SANDBOX_REASON_MAX of `reason`. */
+export const LargerSandboxRequest = z.strictObject({ reason: z.string().max(SUMMARY_MAX).refine((reason) => reason.trim() !== "", "say why the sandbox is too small") });
+export type LargerSandboxRequest = z.infer<typeof LargerSandboxRequest>;
+
 export const sessionReady = defineEvent(
   "turn",
   "session.ready",
@@ -86,6 +90,9 @@ export const permissionDecided = defineEvent(
 export const stageReported = defineEvent("turn", "stage.reported", 1, StageReport);
 
 export const prRequested = defineEvent("turn", "pr.requested", 1, PrRequest);
+
+/** The agent called request_larger_sandbox. The driver tells it to end its turn; a turn that then ends done asks the sandbox question. */
+export const largerSandboxRequested = defineEvent("turn", "larger_sandbox.requested", 1, LargerSandboxRequest);
 
 /** The session's cumulative cost, written only when it changed. */
 export const agentUsage = defineEvent(

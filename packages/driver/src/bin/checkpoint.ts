@@ -7,8 +7,8 @@ import type { AgentUser } from "./shell";
 
 export interface CheckpointSet {
   main: ChangeSet;
-  /** `branch` is the worktree's branch name as git has it, or `detached-<hash of its path>`. */
-  worktrees: { branch: string; set: ChangeSet }[];
+  /** `branch` is the worktree's branch name as git has it, or `detached-<hash of its path>`; `path` is its directory as git lists it. */
+  worktrees: { branch: string; path: string; set: ChangeSet }[];
   skipped: { branch: string; reason: string }[];
 }
 
@@ -54,7 +54,7 @@ export function collectCheckpoint(workspace: string, user: AgentUser | null, bas
       skip("over the budget: the change sets together pass the checkpoint's limits");
       continue;
     }
-    worktrees.push({ branch: worktree.branch, set });
+    worktrees.push({ branch: worktree.branch, path: worktree.path, set });
     left = remaining(left, set);
   }
   return { main, worktrees, skipped };

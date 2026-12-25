@@ -1,4 +1,4 @@
-import { AS_FACTORY, AttemptNumber, can, type ExternalSource, externalIdOf, type HarnessChoice, type JobId, jobIdOf, noteEffectId, parseAnswer, parseOverrides, parseSandboxAnswer, RepoFullName, routeRepo, type SandboxDecision, type SandboxQuestion, sandboxRefusalText, SANDBOX_UNCLEAR_TEXT, type SourceRef } from "@factory/core";
+import { AS_FACTORY, AttemptNumber, can, type ExternalSource, externalIdOf, type HarnessChoice, type JobId, jobIdOf, noteEffectId, parseAnswer, parseOverrides, parseSandboxAnswer, RepoFullName, routeRepo, type SandboxAsked, type SandboxDecision, sandboxRefusalText, sandboxUnclearText, type SourceRef } from "@factory/core";
 import { type Db, effectHasResult, type IntentState, isEnabledRepo, listRepos, questionOf, schema, submitIntent } from "@factory/db";
 import { eq } from "drizzle-orm";
 import { type SourceEvent, taskOf } from "./events";
@@ -153,9 +153,9 @@ async function stop(deps: IngestDeps, link: SourceLink, event: Of<"stop">): Prom
 }
 
 /** Why a reply cannot answer the sandbox question, in the words the thread gets back. Null for any reply it can take. */
-function sandboxReplyRefusal(sandbox: SandboxQuestion, decision: SandboxDecision): { why: "sandbox_refused" | "sandbox_unclear"; text: string } | null {
-  if (decision.kind === "refused") return { why: "sandbox_refused", text: sandboxRefusalText(decision.reason, sandbox.plan, decision.plan) };
-  return decision.kind === "unclear" ? { why: "sandbox_unclear", text: SANDBOX_UNCLEAR_TEXT } : null;
+function sandboxReplyRefusal(question: SandboxAsked, decision: SandboxDecision): { why: "sandbox_refused" | "sandbox_unclear"; text: string } | null {
+  if (decision.kind === "refused") return { why: "sandbox_refused", text: sandboxRefusalText(decision.reason, question.sandbox.plan, decision.plan) };
+  return decision.kind === "unclear" ? { why: "sandbox_unclear", text: sandboxUnclearText(question) } : null;
 }
 
 /** The reply answers the job's one open question. The first answer wins, from the dashboard or the thread. */
@@ -167,10 +167,11 @@ async function answer(deps: IngestDeps, link: SourceLink, event: Of<"answer">): 
   if (Date.parse(event.at) <= question.askedAt.getTime()) return dropped("stale_reply");
   const actor = await link.verify(event.by, event.ref, "answer", RepoFullName.parse(row.repo));
   if (!actor) return dropped("not_permitted");
-  const parsed = question.sandbox ? parseSandboxAnswer(question.sandbox, event.body) : { ...parseAnswer(question, event.body), decision: null };
+  const asked = question.sandbox ? { options: question.options, sandbox: question.sandbox } : null;
+  const parsed = asked ? parseSandboxAnswer(asked, event.body) : { ...parseAnswer(question, event.body), decision: null };
   const { option, text } = parsed;
   if (option === null && text === "") return dropped("empty_reply");
-  const refused = question.sandbox && parsed.decision ? sandboxReplyRefusal(question.sandbox, parsed.decision) : null;
+  const refused = asked && parsed.decision ? sandboxReplyRefusal(asked, parsed.decision) : null;
   if (refused) {
     await link.post(event.ref, `sandbox-reply:${externalIdOf(event.ref)}:${event.replyId}`, refused.text);
     return dropped(refused.why);

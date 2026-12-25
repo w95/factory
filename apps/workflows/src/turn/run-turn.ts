@@ -1,5 +1,5 @@
-import { attachmentsNote, withAttachmentsNote, nextTurnStep, openPrKey, type SandboxId, type TaskAttempt, TURN_DEADLINE_MS, type TurnId, type TurnOutcome, turnPrompt, type TurnProgress, type TurnStep } from "@factory/core";
-import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadPrHandoff, loadRepoRecipe, loadTurnProgress, recordPrResult, recordTurnFact, repoSandboxPlan, stopRequested, turnCostUsd } from "@factory/db";
+import { attachmentsNote, withAttachmentsNote, nextTurnStep, openPrKey, type RestoreHandoff, restoreNote, type SandboxId, type TaskAttempt, TURN_DEADLINE_MS, type TurnEndReason, type TurnId, type TurnOutcome, turnPrompt, type TurnProgress, type TurnStep } from "@factory/core";
+import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadAttemptMigrate, loadPrHandoff, loadRepoRecipe, loadRestoreHandoff, loadTurnProgress, recordPrResult, recordTurnFact, repoSandboxPlan, stopRequested, turnCostUsd } from "@factory/db";
 import { TASK_MAX } from "@factory/events";
 import { driverHost, type TurnAuth, type TurnInputFields, turnInputIssue, type TurnMcp } from "@factory/driver/host";
 import { classify, type Failure } from "../failure";
@@ -7,7 +7,7 @@ import { type PlacedAttachments, placeAttachments } from "./attachments";
 import type { OpenPrInput } from "../pr/open-pr";
 import { jobPolicy, recordSignIn, turnCredential, writeBackLogin } from "./connection";
 import type { TurnDeps } from "./deps";
-import { startCheckpoints } from "./checkpoint";
+import { startCheckpoints, takeFinalCheckpoint } from "./checkpoint";
 import { attachSandbox, prepareWorkspace, refreshBase } from "./ensure-sandbox";
 import { noteRaisedMemoryLimits } from "./memory-limit";
 import { setupWorkspace } from "./setup-workspace";
@@ -90,18 +90,22 @@ async function mcpOf(deps: TurnDeps, turn: TurnId): Promise<TurnMcp | null> {
   return servers.length ? { base_url: deps.mcp.baseUrl, token: deps.mcp.tokenFor(turn), servers } : null;
 }
 
+/** The attempt's start turn after Upgrade and migrate the files is told what of the old run's files the checkout holds. */
+export const withRestoreNote = (prompt: string, handoff: RestoreHandoff | null): string => (handoff ? `${prompt}\n\n${restoreNote(handoff)}` : prompt);
+
 /** A turn that opens a session is told of the files: a resumed session already read them. */
-function promptOf(p: TurnProgress, attachments: PlacedAttachments): string {
-  const prompt = p.turn.baseRefresh ? `${p.turn.prompt}\n\norigin/main is at ${p.turn.baseRefresh.sha}.` : p.turn.prompt;
+function promptOf(p: TurnProgress, attachments: PlacedAttachments, restored: RestoreHandoff | null): string {
+  const asked = withRestoreNote(p.turn.prompt, restored);
+  const prompt = p.turn.baseRefresh ? `${asked}\n\norigin/main is at ${p.turn.baseRefresh.sha}.` : asked;
   const opensSession = p.turn.kind === "start" || !p.turn.resume;
   if (!opensSession || attachments.files.length === 0) return prompt;
   return withAttachmentsNote(prompt, attachmentsNote(attachments.dir, attachments.files), TASK_MAX);
 }
 
-const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth, mcp: TurnMcp | null, attachments: PlacedAttachments): TurnInputFields => ({
+const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth, mcp: TurnMcp | null, attachments: PlacedAttachments, restored: RestoreHandoff | null): TurnInputFields => ({
   turn_id: p.turn.id,
   input_id: p.turn.id,
-  prompt: turnPrompt(p.turn.kind, promptOf(p, attachments)),
+  prompt: turnPrompt(p.turn.kind, promptOf(p, attachments, restored)),
   resume: p.turn.resume ? { session_id: p.turn.resume.sessionId } : null,
   cwd,
   model: p.turn.model,
@@ -150,10 +154,12 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
       return;
     }
     case "prepare_workspace": {
-      const prepared = await prepareWorkspace(deps, p, step.sandboxId);
+      const migrate = await loadAttemptMigrate(db, { job: p.job.id, attempt: p.attempt });
+      const prepared = await prepareWorkspace(deps, p, step.sandboxId, migrate?.migrate ?? null);
       if (prepared.kind === "blocked") return writeBackAndEnd(deps, p, prepared.outcome);
       await crash("after-prepare");
-      await recordTurnFact(db, p, { kind: "workspace_prepared", path: prepared.path, baseSha: prepared.baseSha, mode: prepared.mode });
+      if (prepared.restore) deps.log("workspace restored", { turn: p.turn.id, run: runId, main: prepared.restore.main, worktrees: prepared.restore.worktrees });
+      await recordTurnFact(db, p, { kind: "workspace_prepared", path: prepared.path, baseSha: prepared.baseSha, mode: prepared.mode, ...(prepared.restore && { restore: prepared.restore }) });
       return;
     }
     case "setup_workspace": {
@@ -179,7 +185,8 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
         deps.log("the job's harness was disconnected before its turn started", { turn: p.turn.id, harness: p.job.harness });
         return writeBackAndEnd(deps, p, "failed_not_connected");
       }
-      const input = inputOf(p, workspace.path, credential.auth, await mcpOf(deps, p.turn.id), await placeAttachments(deps, p.job.id, step.sandboxId));
+      const restored = p.turn.kind === "start" ? await loadRestoreHandoff(db, { job: p.job.id, attempt: p.attempt }) : null;
+      const input = inputOf(p, workspace.path, credential.auth, await mcpOf(deps, p.turn.id), await placeAttachments(deps, p.job.id, step.sandboxId), restored);
       const issue = turnInputIssue(input);
       if (issue) {
         deps.log("the driver would refuse this turn's input", { turn: p.turn.id, issue });
@@ -210,8 +217,9 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
     case "end_turn": {
       await crash("after-finished-ingested");
       await writeBackLogin(deps, p);
+      if (step.reason === "agent_request" && p.sandbox.state === "attached") await takeFinalCheckpoint(deps, p, p.sandbox.sandboxId);
       const noted = await noteRaisedMemoryLimits(deps, p);
-      if ((await recordTurnFact(db, noted, await ended(deps, noted, step.outcome))) === "recorded") await crash("after-turn-ended");
+      if ((await recordTurnFact(db, noted, await ended(deps, noted, step.outcome, step.reason))) === "recorded") await crash("after-turn-ended");
       return;
     }
     case "dispatch_pr": {
@@ -247,12 +255,13 @@ async function reapQuietly(deps: TurnDeps, p: TurnProgress, sandboxId: SandboxId
   }
 }
 
-const ended = async (deps: TurnDeps, p: TurnProgress, outcome: TurnOutcome) =>
+const ended = async (deps: TurnDeps, p: TurnProgress, outcome: TurnOutcome, reason: TurnEndReason | null) =>
   ({
     kind: "turn_ended",
     outcome,
     lastSeq: p.turn.ingestedSeq,
     costUsd: await turnCostUsd(deps.db, p, deps.llm.openCallWaitMs),
+    ...(reason && { reason }),
   }) as const;
 
 async function writeBackAndEnd(deps: TurnDeps, p: TurnProgress, outcome: TurnOutcome): Promise<void> {

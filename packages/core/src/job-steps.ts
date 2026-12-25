@@ -379,7 +379,7 @@ const hasStartedTurn = (p: JobProgress) => p.live !== null && (p.live.state === 
 export function decideRelease(p: JobProgress, _reads: RunMemory, now: Date): JobStep | null {
   const { sandbox, released } = p.attempt;
   if (hasStartedTurn(p) || p.commands.open || released || sandbox.state !== "attached") return null;
-  if (p.job.stage === "merged" || p.attempt.releaseRequested || waitsOnFrozenSandbox(p)) return { kind: "release", sandboxId: sandbox.sandboxId };
+  if (p.job.stage === "merged" || p.attempt.releaseRequested || waitsOnFrozenSandbox(p) || upgradesFromSandbox(p)) return { kind: "release", sandboxId: sandbox.sandboxId };
   if (p.job.stage !== "failed") return null;
   const until = new Date(p.job.stageAt.getTime() + p.policy.keptSandboxMs);
   return now < until ? wait(until, "kept_sandbox") : { kind: "release", sandboxId: sandbox.sandboxId };
@@ -387,6 +387,9 @@ export function decideRelease(p: JobProgress, _reads: RunMemory, now: Date): Job
 
 /** A frozen sandbox bills while the job waits for the person, and nothing can use it again, so it goes at once. */
 const waitsOnFrozenSandbox = (p: JobProgress) => p.job.stage === "waiting" && p.question?.sandbox?.cause === "frozen";
+
+/** An upgrade on the agent's request leaves the kept sandbox to the old attempt, which no turn uses again. */
+const upgradesFromSandbox = (p: JobProgress) => p.job.stage === "waiting" && p.question?.sandbox !== undefined && p.retry?.upgrade !== undefined;
 
 const isTerminal = (p: JobProgress) => p.job.stage === "failed" || p.job.stage === "merged";
 
@@ -515,16 +518,26 @@ export function decideStart(p: JobProgress, _reads: RunMemory, now: Date): JobSt
 }
 
 /**
- * The answered sandbox question. An upgrade is decideRetry's, through the retry it opens; this ends the question every
- * other way: Keep stopped, or an upgrade whose retry the reactor refused, fails the job with cause sandbox.
+ * The answered sandbox question. An upgrade, with or without migrate, is decideRetry's, through the retry it opens.
+ * Continue on this size resumes the same sandbox and session with an answer turn that says the request was declined.
+ * Keep stopped, or an upgrade whose retry the reactor refused, fails the job with cause sandbox.
  */
-export function decideSandboxAnswer(p: JobProgress, _reads: RunMemory, _now: Date): JobStep | null {
+export function decideSandboxAnswer(p: JobProgress, _reads: RunMemory, now: Date): JobStep | null {
   const question = p.job.stage === "waiting" ? p.question : null;
   if (!question?.sandbox || hasStartedTurn(p)) return null;
   const answer = p.intents.answers.get(question.id);
   if (!answer) return wait(null, "answer");
-  if (sandboxDecisionOf(question.sandbox, answer).kind === "upgrade" && p.retry?.upgrade) return null;
-  return { kind: "record", fact: { kind: "kept_stopped", question: question.id } };
+  const decision = sandboxDecisionOf({ options: question.options, sandbox: question.sandbox }, answer);
+  if (decision.kind === "upgrade" && p.retry?.upgrade) return null;
+  if (decision.kind !== "continue") return { kind: "record", fact: { kind: "kept_stopped", question: question.id } };
+  if (p.capacity === "full") return wait(new Date(now.getTime() + JOB_LIMITS.slotPollMs), "slot");
+  return {
+    kind: "request_turn",
+    kindOf: "answer",
+    cause: { kind: "answer", question: question.id },
+    prompt: composeTurnPrompt({ kind: "sandbox_declined", plan: question.sandbox.plan, answer, job: turnOrigin(p), commands: p.commands.unpushed }),
+    move: { stage: "queued", eventId: factoryEventId("resume", question.id) },
+  };
 }
 
 export function decideQuestion(p: JobProgress, _reads: RunMemory, now: Date): JobStep | null {

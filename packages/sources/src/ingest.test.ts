@@ -1,6 +1,6 @@
-import { actorOf, agentQuestionId, AttemptNumber, controlKindOf, DEFAULT_SETTINGS, type Effect, githubActor, type GithubRef, type JobId, jobIdOf, MAX_ATTEMPTS, noteEffectId, RepoFullName, reportMoveId, type RunStatus, SANDBOX_UNCLEAR_TEXT, SandboxId, sandboxAskMoveId, sandboxQuestionId, settleMoveId, SnapshotId, type SourceRef, type TaskStarter } from "@factory/core";
+import { actorOf, agentQuestionId, AttemptNumber, controlKindOf, DEFAULT_SETTINGS, type Effect, githubActor, type GithubRef, type JobId, jobIdOf, MAX_ATTEMPTS, noteEffectId, RepoFullName, reportMoveId, type RunStatus, SandboxId, sandboxAskMoveId, sandboxQuestionId, sandboxUnclearText, settleMoveId, SnapshotId, type SourceRef, type TaskStarter } from "@factory/core";
 import { appendTurnLines, claimJob, createDatabase, type Database, finishEffect, insertEvents, loadJobProgress, loadTurnProgress, moveStage, readStream, recordIntent, recordJobFact, recordTurnFact, schema, seedRepo, startEffect, type TurnFact } from "@factory/db";
-import { type ParsedLine, turnEnded } from "@factory/events";
+import { checkpointPushed, type ParsedLine, turnEnded } from "@factory/events";
 import { migrate } from "@factory/db/migrate";
 import { prReader } from "@factory/github";
 import { describeDb, FakeGitHub, type FakeRepoRole, freshDatabase, type TestDatabase } from "@factory/testing";
@@ -338,10 +338,49 @@ describeDb("ingest a GitHub issue", () => {
     const at = (minutes: number) => new Date(w.askedAt.getTime() + minutes * 60_000);
     expect(await ingest(deps(), reply(w.ref, "upgrade 1c-2g", at(1)))).toEqual({ kind: "dropped", why: "sandbox_refused" });
     expect(await ingest(deps(), reply(w.ref, "not sure yet", at(2)))).toEqual({ kind: "dropped", why: "sandbox_unclear" });
-    expect(commentsOn(262).map((c) => c.body)).toEqual([expect.stringContaining("1c-2g is not larger than the sandbox's 1 CPU, 2 GB, Render's default size."), expect.stringContaining(SANDBOX_UNCLEAR_TEXT)]);
+    expect(commentsOn(262).map((c) => c.body)).toEqual([expect.stringContaining("1c-2g is not larger than the sandbox's 1 CPU, 2 GB, Render's default size."), expect.stringContaining(sandboxUnclearText({ options: ["Upgrade and start over", "Keep stopped"] }))]);
     expect(await sandboxAnswers(w.job)).toEqual([]);
     expect(await ingest(deps(), reply(w.ref, "2", at(3))), "the question is still open").toMatchObject({ kind: "intent", state: { ok: true } });
     expect(await sandboxAnswers(w.job)).toEqual([expect.objectContaining({ option: 1 })]);
+  });
+
+  /** A job whose first turn's agent asked for a larger sandbox, with a checkpoint saved before the turn ended. */
+  async function askedLarger(number: number) {
+    const r = await running(number);
+    const checkpoint = { turn_id: r.turn, branch: "factory/ingest-wip", sha: "c".repeat(40), tree_sha: "d".repeat(40), files: 2, base_sha: "e".repeat(40), worktrees: [] };
+    const askedAt = await pg.db.transaction(async (tx) => {
+      const [, ended] = await insertEvents(tx, `attempt:${r.job}#1`, [
+        { type: checkpointPushed, source: "workflows", payload: checkpoint },
+        { type: turnEnded, source: "workflows", payload: { turn_id: r.turn, outcome: "done", last_seq: 0, cost_usd: null, reason: "agent_request" } },
+      ]);
+      await moveStage(tx, r.job, { stage: "waiting", at: ended!.createdAt, eventId: sandboxAskMoveId(r.turn) });
+      return ended!.createdAt;
+    });
+    return { ...r, question: sandboxQuestionId(r.turn), askedAt };
+  }
+
+  test("a reply of migrate or continue picks that option where the question offers it", async () => {
+    github.setRole(repo, alice.login, "write");
+    const migrated = await askedLarger(263);
+    expect(await ingest(deps(), reply(migrated.ref, "Upgrade and migrate to 8c-16g", new Date(migrated.askedAt.getTime() + 60_000)))).toMatchObject({ kind: "intent", state: { ok: true } });
+    expect(await sandboxAnswers(migrated.job)).toEqual([expect.objectContaining({ question_id: migrated.question, option: 1, sandbox_plan: "8c-16g" })]);
+
+    const continued = await askedLarger(264);
+    expect(await ingest(deps(), reply(continued.ref, "continue, and run the tests one package at a time", new Date(continued.askedAt.getTime() + 60_000)))).toMatchObject({ kind: "intent", state: { ok: true } });
+    expect(await sandboxAnswers(continued.job)).toEqual([expect.objectContaining({ option: 2, text: "continue, and run the tests one package at a time" })]);
+    expect(await sandboxAnswers(continued.job)).toEqual([expect.not.objectContaining({ sandbox_plan: expect.anything() })]);
+  });
+
+  test("migrate with no checkpoint, and continue on a frozen sandbox, are told why on the thread and leave the question open", async () => {
+    const w = await frozen(265);
+    github.setRole(repo, alice.login, "write");
+    const at = (minutes: number) => new Date(w.askedAt.getTime() + minutes * 60_000);
+    expect(await ingest(deps(), reply(w.ref, "migrate", at(1)))).toEqual({ kind: "dropped", why: "sandbox_refused" });
+    expect(await ingest(deps(), reply(w.ref, "Continue", at(2)))).toEqual({ kind: "dropped", why: "sandbox_refused" });
+    expect(commentsOn(265).map((c) => c.body)).toEqual([expect.stringContaining("There are no files to migrate: the attempt saved no checkpoint."), expect.stringContaining("The sandbox stopped answering, so the job cannot continue on it.")]);
+    expect(await sandboxAnswers(w.job)).toEqual([]);
+    expect(await ingest(deps(), reply(w.ref, "upgrade", at(3))), "the question is still open").toMatchObject({ kind: "intent", state: { ok: true } });
+    expect(await sandboxAnswers(w.job)).toEqual([expect.objectContaining({ option: 0, sandbox_plan: "2c-4g" })]);
   });
 
   test("an answer from the dashboard wins over a later reply on the issue", async () => {

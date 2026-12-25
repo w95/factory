@@ -1,5 +1,5 @@
 import { type Actor, type ActorId, actorOf, agentQuestionId, AttemptNumber, boardCard, CommandId, COMMANDS_PARAGRAPH, type Effect, factoryEventId, freshRunMemory, inboxItemOf, ItemKey, jobActions, factoryQuestionId, type JobId, mergeEffectId, nextJobStep, principalOf, RepoFullName, reportMoveId, SandboxId, sandboxAskMoveId, type SandboxPlan, sandboxQuestionId, settleMoveId, SnapshotId, type TurnId } from "@factory/core";
-import { commandEnded, commandRequested, driverChanged, mergeApproved, type ParsedLine, prFailed, sandboxReserved, turnEnded, turnRequested } from "@factory/events";
+import { checkpointPushed, commandEnded, commandRequested, driverChanged, mergeApproved, type ParsedLine, prFailed, sandboxReserved, turnEnded, turnRequested, turnStarted } from "@factory/events";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
@@ -126,6 +126,49 @@ describeDb("recordIntent answers on Postgres", () => {
       return { ...c, question: sandboxQuestionId(c.turn) };
     }
     const payloads = async (job: JobId) => (await answers(job)).map((e) => e.payload);
+    const checkpoint = (turn: TurnId) => ({
+      type: checkpointPushed,
+      source: "test",
+      payload: { turn_id: turn, branch: "factory/fac-1-wip", sha: "c".repeat(40), tree_sha: "d".repeat(40), files: 2, base_sha: "b".repeat(40), worktrees: [] },
+    });
+
+    /** A job waiting on the sandbox question its agent asked with request_larger_sandbox, with a saved checkpoint or none. */
+    async function askedJob({ saved }: { saved: boolean }) {
+      const c = started(await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Build the site", repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }, NO_LIMIT));
+      await pg.db.transaction(async (tx) => {
+        await insertEvents(tx, attemptStream(c.job, c.attempt), [
+          { type: sandboxReserved, source: "test", payload: { name: "fx-asked", recipe_hash: null, plan: "2c-4g" } },
+          { type: turnStarted, source: "test", payload: { turn_id: c.turn, run_id: "trn-asked", sandbox_id: sandboxId, deadline: new Date(Date.now() + 60_000).toISOString() } },
+          ...(saved ? [checkpoint(c.turn)] : []),
+          { type: turnEnded, source: "test", payload: { turn_id: c.turn, outcome: "done", last_seq: 0, cost_usd: null, reason: "agent_request" } },
+        ]);
+        await moveStage(tx, c.job, { stage: "waiting", at: new Date(), eventId: sandboxAskMoveId(c.turn) });
+      });
+      return { ...c, question: sandboxQuestionId(c.turn) };
+    }
+
+    test("migrate records its option with a size, and is refused when the attempt saved no checkpoint", async () => {
+      const w = await askedJob({ saved: true });
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(1, ""), questionId: w.question })).toMatchObject({ ok: true });
+      expect(await payloads(w.job), "option 1 is Upgrade and migrate the files on this question").toMatchObject([{ option: 1, sandbox_plan: "4c-8g" }]);
+
+      const bare = await frozenJob();
+      expect(await recordIntent(pg.db, OWNER, bare.job, { ...answer(null, "migrate"), questionId: bare.question }), "a frozen sandbox with no checkpoint does not list migrate, so a free text naming it decides nothing").toEqual({ ok: false, refusal: "sandbox_unclear" });
+      expect(await answers(bare.job)).toEqual([]);
+    });
+
+    test("continue answers only the agent's question, with no size, and a frozen sandbox's question has no continue", async () => {
+      const w = await askedJob({ saved: false });
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(1, ""), questionId: w.question, sandboxPlan: "4c-8g" }), "a size with continue").toEqual({ ok: false, refusal: "not_an_option" });
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(3, ""), questionId: w.question }), "this question lists three options").toEqual({ ok: false, refusal: "not_an_option" });
+      expect(await answers(w.job)).toEqual([]);
+      expect(await recordIntent(pg.db, OWNER, w.job, { ...answer(1, "try running the tests one package at a time"), questionId: w.question })).toMatchObject({ ok: true });
+      expect(await payloads(w.job)).toEqual([expect.objectContaining({ option: 1, text: "try running the tests one package at a time" })]);
+      expect(await payloads(w.job)).toEqual([expect.not.objectContaining({ sandbox_plan: expect.anything() })]);
+
+      const frozen = await frozenJob();
+      expect(await recordIntent(pg.db, OWNER, frozen.job, { ...answer(2, ""), questionId: frozen.question }), "the frozen question lists two options").toEqual({ ok: false, refusal: "not_an_option" });
+    });
 
     test("an upgrade with no size picked records the next size up, so the answer always names the exact size", async () => {
       const w = await frozenJob();

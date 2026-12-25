@@ -1,5 +1,5 @@
 import { API_KEY_LIMITS, HARNESS_IDS, type HarnessId, LLM_TOKEN_PATTERN, type LoginProviderId, MCP_LIMITS, MCP_TOKEN_PATTERN, McpServerName, SETUP_TOKEN_PATTERN, TurnId } from "@factory/core";
-import { ID_MAX, MODEL_MAX, PrRequest, StageReport, TEXT_MAX } from "@factory/events";
+import { ID_MAX, LargerSandboxRequest, MODEL_MAX, PrRequest, StageReport, TEXT_MAX } from "@factory/events";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import { z } from "zod";
@@ -277,6 +277,7 @@ export type ReapResult = z.infer<typeof ReapResult>;
 export const ReportRequest = z.discriminatedUnion("tool", [
   z.strictObject({ tool: z.literal("report_stage"), args: StageReport }),
   z.strictObject({ tool: z.literal("request_pr"), args: PrRequest }),
+  z.strictObject({ tool: z.literal("request_larger_sandbox"), args: LargerSandboxRequest }),
 ]);
 export type ReportRequest = z.infer<typeof ReportRequest>;
 export type ReportReply = { ok: true; seq: number } | { ok: false; error: string };

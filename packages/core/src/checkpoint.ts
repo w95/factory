@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export const CHECKPOINT = {
   minIntervalMs: 5 * 60_000,
   maxIntervalMs: 15 * 60_000,
@@ -17,6 +19,13 @@ export function checkpointIntervalMs(runningJobs: number): number {
 }
 
 export const checkpointBranch = (jobKey: string) => `factory/${jobKey}-wip`;
+
+export const CHECKPOINT_WORKTREES_MAX = 50;
+/** A worktree's own branch name and its path in the sandbox, as a checkpoint records them. */
+export const WORKTREE_NAME_MAX = 250;
+export const WORKTREE_PATH_MAX = 300;
+
+export const CheckpointBranchName = z.string().regex(/^factory\/[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/, "expected factory/<key>-wip");
 
 const BRANCH_NAME_MAX = "factory/".length + 181;
 const UNSAFE_BRANCH_CHARS = /[^A-Za-z0-9._-]+/g;

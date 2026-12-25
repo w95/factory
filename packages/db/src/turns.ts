@@ -4,6 +4,7 @@ import {
   attemptBranch,
   canTransition,
   type CredentialSource,
+  endReasonOf,
   factoryEventId,
   type HarnessId,
   JobId,
@@ -26,6 +27,7 @@ import {
   type TurnProgress,
   type WorkspaceSetup,
   type SandboxPlan,
+  type WorkspaceRestore,
 } from "@factory/core";
 import {
   baseRefreshed,
@@ -33,6 +35,7 @@ import {
   prDispatched,
   prFailed,
   prRequested,
+  largerSandboxRequested,
   sandboxAttached,
   sandboxReserved,
   stageReported,
@@ -60,7 +63,7 @@ export type SetupResult = { ok: true } | { ok: false; exitCode: number | null; s
 export type TurnFact =
   | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null; plan?: SandboxPlan | null }
   | { kind: "sandbox_attached"; name: string; sandboxId: SandboxId; snapshotId: SnapshotId; credential: CredentialSource }
-  | { kind: "workspace_prepared"; path: string; baseSha: string; mode: "scratch" | "clone" }
+  | { kind: "workspace_prepared"; path: string; baseSha: string; mode: "scratch" | "clone"; restore?: WorkspaceRestore }
   | { kind: "workspace_set_up"; result: SetupResult }
   | { kind: "base_refreshed"; baseSha: string }
   | { kind: "turn_started"; runId: string; sandboxId: SandboxId; deadline: Date; credential: CredentialSource }
@@ -102,6 +105,7 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
       let credential: CredentialSource | null = null;
       let prSettled = false;
       let baseRefresh: TurnProgress["turn"]["baseRefresh"] = null;
+      let endReason: TurnEndReason | null = null;
       for (const fact of await readStream(tx, attemptStream(job, attempt), 0, 10_000)) {
         attemptVersion = fact.streamVersion;
         switch (fact.type) {
@@ -143,8 +147,11 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
             break;
           }
           case turnEnded.type: {
-            const { turn_id, outcome } = turnEnded.payload.parse(fact.payload);
-            if (turn_id === turn) life = { phase: "ended", outcome };
+            const { turn_id, outcome, reason } = turnEnded.payload.parse(fact.payload);
+            if (turn_id === turn) {
+              life = { phase: "ended", outcome };
+              endReason = reason ?? null;
+            }
             break;
           }
           case prDispatched.type:
@@ -160,16 +167,18 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
       let finished: TurnProgress["turn"]["finished"] = null;
       let prRequestSeq: number | null = null;
       let lastReport: Stage | null = null;
+      let sandboxRequest: TurnProgress["turn"]["sandboxRequest"] = null;
       const lines = await tx
         .select(EVENT_COLUMNS)
         .from(events)
-        .where(and(eq(events.stream, turnStream(turn)), inArray(events.type, [driverFinished.type, prRequested.type, stageReported.type])))
+        .where(and(eq(events.stream, turnStream(turn)), inArray(events.type, [driverFinished.type, prRequested.type, stageReported.type, largerSandboxRequested.type])))
         .orderBy(asc(events.streamVersion));
       for (const line of lines) {
         if (line.type === driverFinished.type) {
           const { stop, stopped_by } = driverFinished.payload.parse(line.payload);
           finished = { stop, stoppedBy: stopped_by };
         } else if (line.type === stageReported.type) lastReport = stageReported.payload.parse(line.payload).stage;
+        else if (line.type === largerSandboxRequested.type) sandboxRequest = { seq: line.streamVersion, reason: largerSandboxRequested.payload.parse(line.payload).reason };
         else prRequestSeq = line.streamVersion;
       }
 
@@ -192,6 +201,8 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
           prSettled,
           lastReport,
           baseRefresh,
+          sandboxRequest,
+          endReason,
         },
       };
     },
@@ -214,7 +225,7 @@ function factEvent(p: TurnProgress, fact: TurnFact): NewEvent {
         idempotencyKey: `sandbox-attached:${of}`,
       };
     case "workspace_prepared":
-      return { type: workspacePrepared, source, payload: { path: fact.path, base_sha: fact.baseSha, mode: fact.mode }, idempotencyKey: `workspace-prepared:${of}` };
+      return { type: workspacePrepared, source, payload: { path: fact.path, base_sha: fact.baseSha, mode: fact.mode, ...(fact.restore && { restore: fact.restore }) }, idempotencyKey: `workspace-prepared:${of}` };
     case "workspace_set_up": {
       const { result } = fact;
       const payload = result.ok ? { ok: true as const } : { ok: false as const, exit_code: result.exitCode, step: result.step, excerpt: result.excerpt };
@@ -230,7 +241,7 @@ function factEvent(p: TurnProgress, fact: TurnFact): NewEvent {
         idempotencyKey: `turn-started:${turn_id}`,
       };
     case "turn_ended": {
-      const reason = fact.outcome === "failed_sandbox" ? fact.reason : undefined;
+      const reason = asksSandboxQuestion(fact.outcome, fact.reason) ? fact.reason : undefined;
       return { type: turnEnded, source, payload: { turn_id, outcome: fact.outcome, last_seq: fact.lastSeq, cost_usd: fact.costUsd, ...(reason && { reason }) }, idempotencyKey: `turn-ended:${turn_id}` };
     }
     case "pr_dispatched":
@@ -263,7 +274,7 @@ export async function recordTurnFact(db: Db, p: TurnProgress, fact: TurnFact): P
       const [row] = await insertEvents(tx, stream, [factEvent(p, written)], { expectedVersion: p.attemptVersion });
       if (!row?.inserted) return "already";
       if (written.kind === "turn_ended") await wakeJob(tx, p.job.id);
-      const move = written.kind === "turn_ended" ? turnEndMove(written.outcome, written.outcome === "failed_sandbox" ? written.reason : null) : null;
+      const move = written.kind === "turn_ended" ? turnEndMove(written.outcome, written.reason) : null;
       if (move?.stage === "waiting") await moveStage(tx, p.job.id, { stage: "waiting", at: row.createdAt, eventId: sandboxAskMoveId(p.turn.id) });
       else if (move) {
         const eventId = move.cause === "stop" ? settleMoveId("stop", p.job.id, p.attempt) : factoryEventId(move.cause, p.turn.id);
@@ -305,7 +316,8 @@ export async function endTurnUnlessDecided(db: Db, turn: TurnId, outcome: TurnOu
 export async function endLostTurn(db: Db, turn: TurnId, { settleMs, otherwise = "failed_lost" }: { settleMs: number; otherwise?: TurnOutcome }): Promise<void> {
   const fresh = await loadTurnProgress(db, turn);
   if (fresh.turn.life.phase === "ended") return;
-  await recordEnd(db, fresh, fresh.turn.finished ? outcomeOf(fresh.turn.finished) : otherwise, settleMs);
+  const outcome = fresh.turn.finished ? outcomeOf(fresh.turn.finished) : otherwise;
+  await recordEnd(db, fresh, outcome, settleMs, endReasonOf(outcome, fresh.turn) ?? undefined);
 }
 
 /** "started": runTurn recorded turn.started first, so the turn is no longer pending and the caller decides again. */

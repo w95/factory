@@ -48,14 +48,14 @@ const WorktreeBranch = z.string().min(1).max(1_000);
 
 const CheckpointFile = z.strictObject({
   main: ChangeSet,
-  worktrees: z.array(z.strictObject({ branch: WorktreeBranch, set: ChangeSet })),
+  worktrees: z.array(z.strictObject({ branch: WorktreeBranch, path: z.string().min(1).max(4_096).optional(), set: ChangeSet })),
   skipped: z.array(z.strictObject({ branch: WorktreeBranch, reason: z.string().max(2_000) })),
 });
 
-/** The main workspace and each linked worktree, against one base. `branch` is the worktree's branch name, unslugged. */
+/** The main workspace and each linked worktree, against one base. `branch` is the worktree's branch name, unslugged; `path` its directory in the sandbox (absent from an older driver). */
 export interface CheckpointRead {
   main: ChangeSet;
-  worktrees: { branch: string; set: ChangeSet }[];
+  worktrees: { branch: string; path?: string | undefined; set: ChangeSet }[];
   skipped: { branch: string; reason: string }[];
 }
 

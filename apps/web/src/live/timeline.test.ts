@@ -804,6 +804,73 @@ describe("a sandbox that stopped answering", () => {
   });
 });
 
+describe("an agent that asked for a larger sandbox", () => {
+  const SHA = "b".repeat(40);
+  const stage = (from: string, to: string, cause: string, move_id: string) =>
+    at({ type: "job.stage_changed", payload: { from, to, cause, move_id, at: new Date().toISOString() } } as FeedEvent["event"], "job");
+  const pushed = (base: boolean) =>
+    at({ type: "checkpoint.pushed", payload: { turn_id: TURN, branch: "factory/d-abc-wip", sha: SHA, tree_sha: SHA, files: 4, ...(base && { base_sha: SHA }), worktrees: [{ branch: "factory/d-abc-wip-docs", sha: SHA, files: 1, ...(base && { name: "docs", path: "/workspace/docs" }) }] } }, "attempt");
+  /** Events are made in log order: the feed folds them by cursor. `between` makes the events between the request and the turn's end. */
+  const asked = (between: () => FeedEvent[] = () => []) => [
+    ...claimed(),
+    at({ type: "sandbox.reserved", payload: { name: "fx-a", plan: "2c-4g" } }, "attempt"),
+    at({ type: "larger_sandbox.requested", payload: { reason: "  The tests run out of memory.  " } }),
+    ...between(),
+    at({ type: "turn.ended", payload: { turn_id: TURN, outcome: "done", last_seq: 3, cost_usd: null, reason: "agent_request" } }, "attempt"),
+    stage("implementing", "waiting", "sandbox", sandboxAskMoveId(TURN)),
+  ];
+
+  test("the request is its own row, and the turn's end opens the question with the agent's reason and Continue on this size", () => {
+    const view = foldFeed(EMPTY_VIEW, asked());
+    expect(view.items.find((i) => i.kind === "sandbox_request")).toMatchObject({ turn: TURN, reason: "  The tests run out of memory.  " });
+    expect(view.items.find((i) => i.kind === "turn" && i.mark.phase === "ended")).toMatchObject({ mark: { outcome: "done", text: "the agent asked for a larger sandbox" } });
+    expect(openQuestion(view)).toMatchObject({ options: ["Upgrade and start over", "Continue on this size", "Keep stopped"], sandbox: { cause: "agent_request", plan: "2c-4g", reason: "The tests run out of memory." } });
+    expect(openQuestion(view)!.text).toContain("The agent's reason: The tests run out of memory.");
+    expect(view.items.at(-1)).toMatchObject({ kind: "stage", to: "waiting", cause: "sandbox", sandbox: "agent_request" });
+  });
+
+  test("migrate offers the newest checkpoint before the turn's end, and none when that one has no base commit", () => {
+    let newest: FeedEvent | undefined;
+    const view = foldFeed(EMPTY_VIEW, asked(() => [pushed(false), (newest = pushed(true))]));
+    expect(openQuestion(view)).toMatchObject({ options: ["Upgrade and start over", "Upgrade and migrate the files", "Continue on this size", "Keep stopped"], sandbox: { checkpoint: { at: newest!.at, files: 4, worktrees: 1 } } });
+    expect(openQuestion(foldFeed(EMPTY_VIEW, asked(() => [pushed(true), pushed(false)])))!.sandbox).not.toHaveProperty("checkpoint");
+    expect(openQuestion(foldFeed(EMPTY_VIEW, asked(() => [pushed(false)])))!.sandbox).not.toHaveProperty("checkpoint");
+  });
+
+  test("a frozen sandbox's question takes the checkpoint too, and no reason even after a request", () => {
+    const view = foldFeed(EMPTY_VIEW, [
+      ...claimed(),
+      at({ type: "larger_sandbox.requested", payload: { reason: "Earlier." } }),
+      pushed(true),
+      at({ type: "turn.ended", payload: { turn_id: TURN, outcome: "failed_sandbox", last_seq: 3, cost_usd: null, reason: "frozen" } }, "attempt"),
+      stage("implementing", "waiting", "sandbox", sandboxAskMoveId(TURN)),
+    ]);
+    expect(openQuestion(view)!.sandbox).toEqual({ cause: "frozen", plan: null, checkpoint: { at: expect.any(String), files: 4, worktrees: 1 } });
+  });
+
+  test("Keep stopped names the agent's request on the failed row", () => {
+    const view = foldFeed(EMPTY_VIEW, [...asked(), at({ type: "answer.recorded", payload: { question_id: sandboxQuestionId(TURN), option: 2, text: "", by: "user:owner", request_id: crypto.randomUUID() } }, "job"), stage("waiting", "failed", "sandbox", sandboxKeptStoppedMoveId(sandboxQuestionId(TURN)))]);
+    expect(view.items.find((i) => i.kind === "answer")).toMatchObject({ text: "Keep stopped" });
+    expect(view.items.at(-1)).toMatchObject({ kind: "stage", to: "failed", cause: "sandbox", sandbox: "agent_request" });
+  });
+
+  test("a migrate's attempt carries its checkpoint, and the restore is one quiet row that says what came back", () => {
+    const migrate = { at: "2026-11-30T01:56:00.000Z", base_sha: SHA, main: { branch: "factory/d-abc-wip", sha: SHA }, worktrees: [{ branch: "factory/d-abc-wip-docs", sha: SHA, name: "docs", path: "/workspace/docs" }] };
+    const before = asked();
+    const started = at({ type: "attempt.started", payload: { retry: {
+      of: AttemptNumber.parse(1), by: "user:owner", request_id: crypto.randomUUID(), note: null,
+      failure: { cause: "sandbox", outcome: "done", at: "2026-11-30T02:00:00.000Z" },
+      pr: null, spendUsd: 0, keepSandboxUntil: "2026-12-03T02:00:00.000Z", upgrade: { from: "2c-4g", to: "4c-8g", cause: "agent_request" }, migrate,
+    } } } as FeedEvent["event"], "attempt");
+    const prepared = (restore: object) => at({ type: "workspace.prepared", payload: { path: "/workspace", base_sha: SHA, mode: "clone", restore } } as FeedEvent["event"], "attempt", 2);
+    const view = foldFeed(EMPTY_VIEW, [...before, started, prepared({ main: "restored", worktrees: [{ name: "docs", path: "/workspace/docs", restored: true }] })]);
+    expect(view.items.find((i) => i.kind === "attempt")).toMatchObject({ n: 2, upgrade: { to: "4c-8g" }, migrate: { checkpoint: migrate, stoppedAt: "2026-11-30T02:00:00.000Z" } });
+    expect(view.items.at(-1)).toMatchObject({ kind: "restore", restore: { main: "restored" } });
+    expect(foldFeed(EMPTY_VIEW, [...claimed(), prepared({ main: "restored", worktrees: [] })]).items.at(-1)).toMatchObject({ kind: "restore" });
+    expect(foldFeed(EMPTY_VIEW, [...claimed(), at({ type: "workspace.prepared", payload: { path: "/workspace", base_sha: SHA, mode: "clone" } }, "attempt")]).items.some((i) => i.kind === "restore"), "a plain clone has no row").toBe(false);
+  });
+});
+
 test("a checkpoint is one quiet row that counts the files it saved, worktrees included", () => {
   const sha = "a".repeat(40);
   const pushed = (files: number, worktrees: number[]) =>

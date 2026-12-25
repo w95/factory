@@ -203,9 +203,15 @@ describe("the answerQuestion action's sandbox size", () => {
     expect(await refused({ question: SANDBOX_QUESTION, option: "0", sandboxPlan: "3c-6g" })).toEqual({ kind: "error", message: "Pick a sandbox size.", field: "sandboxPlan" });
   });
 
-  test("refuses a size sent with Keep stopped or with an agent's question", async () => {
-    const message = "A sandbox size goes only with Upgrade and start over.";
-    expect(await refused({ question: SANDBOX_QUESTION, option: "1", sandboxPlan: "4c-8g" })).toEqual({ kind: "error", message, field: "sandboxPlan" });
+  test("refuses a size sent with an agent's question or with no option; recordAnswer refuses it with a choice that takes none", async () => {
+    const message = "A sandbox size goes only with an upgrade.";
     expect(await refused({ question: "q:turn_frozen:3", option: "0", sandboxPlan: "4c-8g" })).toEqual({ kind: "error", message, field: "sandboxPlan" });
+    expect(await refused({ question: SANDBOX_QUESTION, text: "hm", sandboxPlan: "4c-8g" })).toEqual({ kind: "error", message, field: "sandboxPlan" });
+  });
+
+  test("takes the fourth option an agent's request offers, and leaves which label an index means to recordAnswer", async () => {
+    expect(await refused({ question: SANDBOX_QUESTION, option: "4" }), "no sandbox question lists five options").toMatchObject({ kind: "error" });
+    const unreached = { kind: "error", message: "The answer could not reach the database. Try again in a minute." } as const;
+    for (const option of ["1", "3"]) expect(await refused({ question: SANDBOX_QUESTION, option, sandboxPlan: "4c-8g" }), `option ${option} reaches recordAnswer`).toEqual(unreached);
   });
 });

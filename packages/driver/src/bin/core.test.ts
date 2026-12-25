@@ -256,6 +256,8 @@ describe("driverStep lifecycle", () => {
     const h = new Harness().prompting();
     const reported = h.feed({ kind: "report", request: { tool: "report_stage", args: { stage: "implementing", summary: "s" } }, replyTo: 7 });
     expect(reported).toEqual([{ kind: "emit", event: { type: "stage.reported", payload: { stage: "implementing", summary: "s" } }, replyTo: 7 }]);
+    const asked = h.feed({ kind: "report", request: { tool: "request_larger_sandbox", args: { reason: "out of memory" } }, replyTo: 9 });
+    expect(asked).toEqual([{ kind: "emit", event: { type: "larger_sandbox.requested", payload: { reason: "out of memory" } }, replyTo: 9 }]);
     h.feed({ kind: "acp.response", request: 3, result: { stopReason: "end_turn" } });
     expect(h.feed({ kind: "report", request: { tool: "request_pr", args: { title: "t", body: "" } }, replyTo: 8 })).toEqual([
       { kind: "reportError", replyTo: 8, error: "The turn has ended." },

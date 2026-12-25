@@ -1,5 +1,5 @@
 import { assessmentInputSchema, normalizeAssessment, REPORTED_STAGES, SCREENSHOT_LIMITS, ScreenshotClaims } from "@factory/core";
-import { PrRequest, StageReport, SUMMARY_MAX, TEXT_MAX, TITLE_MAX } from "@factory/events";
+import { LargerSandboxRequest, PrRequest, StageReport, SUMMARY_MAX, TEXT_MAX, TITLE_MAX } from "@factory/events";
 import { createConnection } from "node:net";
 import { basename, dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -56,7 +56,22 @@ const tools = (screenshotDir: string | undefined) => [
       additionalProperties: false,
     },
   },
+  {
+    name: "request_larger_sandbox",
+    description:
+      "Ask the owner for a larger sandbox. Call it only when this sandbox is too small for the work: a build or test run ran out of memory, or the work needs more CPUs or memory than this sandbox has. Never call it to go faster. The factory saves your files, stops this turn and asks the owner; end your turn right after the call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        reason: { type: "string", minLength: 1, maxLength: SUMMARY_MAX, description: "What ran out and the evidence: the command, the error, and the memory or CPU it needed." },
+      },
+      required: ["reason"],
+      additionalProperties: false,
+    },
+  },
 ] as const;
+
+const ENDS_TURN = "The factory will stop this turn and ask the owner for a larger sandbox. Do no more work: end your turn now.";
 
 const PrRequestArgs = z
   .strictObject({ title: PrRequest.shape.title, body: PrRequest.shape.body, assessment: assessmentInputSchema, screenshots: ScreenshotClaims.optional() })
@@ -65,10 +80,19 @@ const PrRequestArgs = z
 const text = (message: string, isError = false) => ({ content: [{ type: "text", text: message }], ...(isError ? { isError: true } : {}) });
 
 function toRequest(name: unknown, args: unknown): ReportRequest | string {
-  const parsed = name === "report_stage" ? StageReport.safeParse(args) : name === "request_pr" ? PrRequestArgs.safeParse(args) : null;
+  const parsed =
+    name === "report_stage"
+      ? StageReport.safeParse(args)
+      : name === "request_pr"
+        ? PrRequestArgs.safeParse(args)
+        : name === "request_larger_sandbox"
+          ? LargerSandboxRequest.safeParse(args)
+          : null;
   if (!parsed) return `There is no tool ${JSON.stringify(name)}.`;
   if (!parsed.success) return `Invalid arguments: ${z.prettifyError(parsed.error)}`;
-  return name === "report_stage" ? { tool: "report_stage", args: parsed.data as StageReport } : { tool: "request_pr", args: parsed.data as PrRequest };
+  if (name === "report_stage") return { tool: "report_stage", args: parsed.data as StageReport };
+  if (name === "request_pr") return { tool: "request_pr", args: parsed.data as PrRequest };
+  return { tool: "request_larger_sandbox", args: parsed.data as LargerSandboxRequest };
 }
 
 function ask(socket: string, request: ReportRequest): Promise<ReportReply> {
@@ -99,7 +123,8 @@ async function call(params: { name?: unknown; arguments?: unknown }) {
   const socket = process.env[REPORT_SOCKET_ENV];
   if (!socket) return text(NOT_LISTENING, true);
   const reply = await ask(socket, request);
-  return reply.ok ? text(`Recorded as event ${reply.seq}.`) : text(reply.error, true);
+  if (!reply.ok) return text(reply.error, true);
+  return text(request.tool === "request_larger_sandbox" ? `Recorded as event ${reply.seq}. ${ENDS_TURN}` : `Recorded as event ${reply.seq}.`);
 }
 
 const send = (frame: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);

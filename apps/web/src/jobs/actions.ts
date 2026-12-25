@@ -1,6 +1,6 @@
 "use server";
 
-import { ActorId, ANSWER_TEXT_MAX, type Answer, AttemptNumber, COMMAND_LIMITS, ControlRequest, isSandboxQuestionId, ItemKey, JobId, MESSAGE_TEXT_MAX, NOTE_MAX, QuestionId, SANDBOX_OPTION, SandboxPlan, type Stage, TurnId } from "@factory/core";
+import { ActorId, ANSWER_TEXT_MAX, type Answer, AttemptNumber, COMMAND_LIMITS, ControlRequest, isSandboxQuestionId, ItemKey, JobId, MESSAGE_TEXT_MAX, NOTE_MAX, QuestionId, SANDBOX_CHOICES, SandboxPlan, type Stage, TurnId } from "@factory/core";
 import { controlIntent, type IntentRefusal, loadSettings, resolveActors, submitIntent } from "@factory/db";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -54,12 +54,12 @@ const AnswerForm = z
   .strictObject({
     job: JobId,
     question: QuestionId,
-    option: z.coerce.number().int().min(0).max(2).nullable(),
+    option: z.coerce.number().int().min(0).max(SANDBOX_CHOICES.length - 1).nullable(),
     text: z.string().max(ANSWER_TEXT_MAX, `Keep the answer under ${ANSWER_TEXT_MAX} characters.`),
     requestId: z.uuid(),
     sandboxPlan: SandboxPlan.nullable(),
   })
-  .refine((a) => a.sandboxPlan === null || (isSandboxQuestionId(a.question) && a.option === SANDBOX_OPTION.upgrade), { message: "A sandbox size goes only with Upgrade and start over.", path: ["sandboxPlan"] });
+  .refine((a) => a.sandboxPlan === null || (isSandboxQuestionId(a.question) && a.option !== null), { message: "A sandbox size goes only with an upgrade.", path: ["sandboxPlan"] });
 
 export async function answerQuestion(_previous: AnswerState, form: FormData): Promise<AnswerState> {
   const me = await requirePrincipal();
@@ -93,6 +93,8 @@ export async function answerQuestion(_previous: AnswerState, form: FormData): Pr
       case "sandbox_not_larger":
         return { kind: "error", message: sandboxAnswerMessage(result), field: "sandboxPlan" };
       case "sandbox_largest":
+      case "sandbox_no_checkpoint":
+      case "sandbox_continue_not_offered":
       case "sandbox_unclear":
         return { kind: "error", message: sandboxAnswerMessage(result) };
       case "role":

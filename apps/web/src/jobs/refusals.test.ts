@@ -74,6 +74,11 @@ describe("the sandbox question's refusals", () => {
     expect(sandboxAnswerMessage({ refusal: "sandbox_not_larger", current: "4c-8g", picked: "2c-4g" })).toBe("2 CPU, 4 GB is not larger than the 4 CPU, 8 GB the sandbox ran on. Pick a larger size.");
     expect(sandboxAnswerMessage({ refusal: "sandbox_not_larger", current: null, picked: null })).toBe("That size is not larger than the 1 CPU, 2 GB the sandbox ran on. Pick a larger size.");
     expect(sandboxAnswerMessage({ refusal: "sandbox_largest", current: "32c-128g", picked: null })).toBe("The sandbox already ran on the largest size, 32 CPU, 128 GB, so there is no larger one to start over on.");
-    expect(sandboxAnswerMessage({ refusal: "sandbox_unclear" })).toBe("Pick Upgrade and start over or Keep stopped.");
+    expect(sandboxAnswerMessage({ refusal: "sandbox_unclear" })).toBe("Pick one of the sandbox question's options.");
+  });
+
+  test("migrate without a checkpoint and continue on a frozen sandbox say why and what to pick instead", () => {
+    expect(sandboxAnswerMessage({ refusal: "sandbox_no_checkpoint", current: "2c-4g", picked: "4c-8g" })).toBe("The attempt saved no checkpoint, so there are no files to migrate. Pick Upgrade and start over instead.");
+    expect(sandboxAnswerMessage({ refusal: "sandbox_continue_not_offered", current: "2c-4g", picked: null })).toBe("The sandbox stopped answering, so the job cannot continue on it. Pick an upgrade or Keep stopped.");
   });
 });

@@ -79,7 +79,7 @@ try {
   const reservedAgain = await until(() => rows(`select coalesce(payload->>'plan', '-') from events where stream = 'attempt:${upgraded}#2' and type = 'sandbox.reserved'`), (v) => v !== "", "the second attempt reserves a sandbox");
   assert(reservedAgain === picked, `the second attempt runs on the picked size: ${reservedAgain}`);
   const started = await rows(`select payload->'retry'->'upgrade' from events where job = '${upgraded}' and type = 'attempt.started' order by seq desc limit 1`);
-  assert(Bun.deepEquals(JSON.parse(started), { from: ranOn, to: picked }), `attempt.started carries the size change: ${started}`);
+  assert(Bun.deepEquals(JSON.parse(started), { from: ranOn, to: picked, cause: "frozen" }), `attempt.started carries the size change and its cause: ${started}`);
   const policyFact = await rows(`select payload->'changes' from events where stream = 'repo:${repo}' and type = 'repo.policy_changed' order by seq desc limit 1`);
   assert(policyFact.includes(picked), `repo.policy_changed names the new size: ${policyFact}`);
   await page.goto(`/jobs/${encodeURIComponent(upgraded)}`);

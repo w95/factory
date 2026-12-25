@@ -5,6 +5,7 @@ import type { AttemptNumber } from "./ids";
 import type { Answer, Question } from "./questions";
 import { logExcerpt } from "./recipe";
 import { NOTE_MAX, type RetryBrief, upgradeNote } from "./retry";
+import { RENDER_DEFAULT_SANDBOX_PLAN, type SandboxPlan, sandboxPlanLabel } from "./sandbox-plan";
 import { TOKEN_FRAGMENT } from "./sanitize";
 import type { TurnKind } from "./turns";
 
@@ -124,6 +125,7 @@ export interface LoopRound {
 export type PromptInput =
   | { kind: "steer"; message: string; job: TurnOrigin }
   | { kind: "answer"; question: AskedQuestion; answer: GivenAnswer; job: TurnOrigin; commands?: readonly EndedCommand[] }
+  | { kind: "sandbox_declined"; plan: SandboxPlan | null; answer: GivenAnswer; job: TurnOrigin; commands?: readonly EndedCommand[] }
   | { kind: "ci_fix"; head: string; loop: LoopRound; evidence: CiEvidence; job: TurnOrigin }
   | { kind: "review"; loop: LoopRound; evidence: ReviewEvidence; job: TurnOrigin }
   | { kind: "conflict"; loop: LoopRound; job: TurnOrigin };
@@ -157,6 +159,11 @@ export function composeTurnPrompt(input: PromptInput): string {
       const edits = input.commands?.length ? `\n\n${commandsNote(input.commands, COMMANDS_NOTE_MAX)}` : "";
       const tail = `${originBlock(input.job)}\n${ANSWER_CLOSING}`;
       return `${answerBlock(input.question, input.answer, PROMPT_MAX - tail.length - edits.length - 2)}${edits}\n\n${tail}`;
+    }
+    case "sandbox_declined": {
+      const edits = input.commands?.length ? `\n\n${commandsNote(input.commands, COMMANDS_NOTE_MAX)}` : "";
+      const tail = `${originBlock(input.job)}\n${DECLINED_CLOSING}`;
+      return `${declinedBlock(input.plan, input.answer, PROMPT_MAX - tail.length - edits.length - 2)}${edits}\n\n${tail}`;
     }
     case "ci_fix":
       return [ciBlock(input.head, input.loop, input.evidence), loopOrigin(input.job), CI_CLOSING].join("\n\n");
@@ -247,6 +254,21 @@ const ANSWER_CLOSING = [
 ].join("\n");
 
 const QUOTED_QUESTION_MAX = 1_500;
+
+const DECLINED_CLOSING = [
+  "Pick up where your last turn stopped and report every stage.",
+  "Do not call request_larger_sandbox again for the same reason. If the task truly cannot be done on this size, report waiting and say why.",
+].join("\n");
+
+function declinedBlock(plan: SandboxPlan | null, answer: GivenAnswer, budget: number): string {
+  const note = answer.text.trim();
+  const block = [
+    `You asked for a larger sandbox. The owner declined: continue on this sandbox, at its current size (${sandboxPlanLabel(plan ?? RENDER_DEFAULT_SANDBOX_PLAN)}).`,
+    "Your checkout, its files and this session are as your last turn left them. Make the work fit: run fewer things at once, build or test one part at a time, and lower the parallelism of builds and test runners.",
+    ...(note ? ["The owner's note:"] : []),
+  ].join("\n");
+  return note ? `${block}\n${cut(quote(note), budget - block.length - 1)}` : block;
+}
 
 function answerBlock(question: AskedQuestion, answer: GivenAnswer, budget: number): string {
   const note = answer.text.trim();

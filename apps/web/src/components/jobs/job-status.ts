@@ -1,4 +1,4 @@
-import { type Attention, type BoardCard, FAILURE_CAUSES, type FailureCause } from "@factory/core";
+import { type Attention, type BoardCard, FAILURE_CAUSES, type FailureCause, type SandboxQuestionCause } from "@factory/core";
 
 export type StatusTone = "primary" | "warning" | "info" | "error" | "success" | "secondary";
 
@@ -56,8 +56,13 @@ const FAILED_REASON: Readonly<Record<FailureCause, string>> = {
   sandbox: "Sandbox froze",
 };
 
-const SANDBOX_QUESTION_STATUS: Entry = { label: "Sandbox froze", tone: "primary" };
-const SANDBOX_QUESTION_LINE = "Sandbox froze · Upgrade or keep stopped";
+const SANDBOX_QUESTION_STATUS: Readonly<Record<SandboxQuestionCause, { entry: Entry; line: string }>> = {
+  frozen: { entry: { label: "Sandbox froze", tone: "primary" }, line: "Sandbox froze · Upgrade or keep stopped" },
+  agent_request: { entry: { label: "Wants a larger sandbox", tone: "primary" }, line: "Wants a larger sandbox · Upgrade, continue or keep stopped" },
+};
+
+/** Why the open sandbox question was asked. Questions stored before agents could ask were all about a frozen sandbox. */
+export const sandboxCauseOf = (card: Pick<BoardCard, "attention">): SandboxQuestionCause => (card.attention?.kind === "question" ? card.attention.sandbox?.cause : undefined) ?? "frozen";
 
 /** The job waits on the factory's sandbox question: its sandbox stopped answering, and the owner picks what happens next. */
 export const asksAboutSandbox = (card: Pick<BoardCard, "attention"> & Partial<Pick<BoardCard, "stage" | "stageCause">>): boolean =>
@@ -65,10 +70,16 @@ export const asksAboutSandbox = (card: Pick<BoardCard, "attention"> & Partial<Pi
 
 const isFailureCause = (cause: string | null): cause is FailureCause => (FAILURE_CAUSES as readonly string[]).includes(cause ?? "");
 
+const KEPT_STOPPED_ON_REQUEST = "Kept stopped";
+
+/** Kept stopped after the agent asked for a larger sandbox: its turn ended done, so unlike a frozen sandbox it left no failed turn. */
+export const keptStoppedOnRequest = (card: Pick<BoardCard, "attention" | "stageCause">): boolean => card.stageCause === "sandbox" && card.attention?.kind !== "failed";
+
 /** A failed job's reason in a few words, such as `Stopped`. The Inbox chip, the list pill and the board card all say this. */
 export function failedReasonOf(card: Pick<BoardCard, "attention" | "stageCause">): string {
   const { attention } = card;
   if (attention?.kind === "failed" && attention.setup) return "Setup failed";
+  if (keptStoppedOnRequest(card)) return KEPT_STOPPED_ON_REQUEST;
   if (isFailureCause(card.stageCause)) return FAILED_REASON[card.stageCause];
   if (attention?.kind === "closed") return "PR closed";
   return attention?.kind === "failed" ? "Turn failed" : "Failed";
@@ -82,7 +93,10 @@ export function failedReasonOf(card: Pick<BoardCard, "attention" | "stageCause">
 export function statusOf(card: Pick<BoardCard, "attention" | "ci" | "evidence" | "live"> & Partial<Pick<BoardCard, "stage" | "stageCause">>): JobStatus | null {
   // A failed job's group or column already says Failed, so its chip gives the reason instead. A person's stop is neutral.
   if (card.stage === "failed") return status({ label: failedReasonOf({ attention: card.attention, stageCause: card.stageCause ?? null }), tone: card.stageCause === "stop" ? "secondary" : "error" });
-  if (asksAboutSandbox(card)) return status(SANDBOX_QUESTION_STATUS, SANDBOX_QUESTION_LINE);
+  if (asksAboutSandbox(card)) {
+    const { entry, line } = SANDBOX_QUESTION_STATUS[sandboxCauseOf(card)];
+    return status(entry, line);
+  }
   if (card.attention) return withDetail(ATTENTION_STATUS[card.attention.kind], attentionDetail(card.attention));
   if (card.ci?.state === "failed") return withDetail({ label: "CI failed", tone: "error" }, card.ci.names.join(", ") || null);
   if (card.evidence && (card.evidence.tone === "destructive" || card.evidence.tone === "warning")) return evidenceStatus(card.evidence);

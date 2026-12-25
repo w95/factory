@@ -82,6 +82,14 @@ describe("the failed inbox card after Retry job", () => {
   });
 });
 
+describe("the failed inbox card after Keep stopped", () => {
+  test("names what asked the sandbox question: a frozen sandbox, or the agent's request for a larger one", () => {
+    const kept = (over: Partial<BoardCard>) => card({ stage: "failed", stageAt: NOW, stageCause: "sandbox", stageEventId: "evt-kept", acts: { ...card().acts, stage: "failed", prState: null }, ...over });
+    expect(text(row(kept({ attention: { kind: "failed", outcome: "failed_sandbox", setup: null } })))).toContain("The sandbox stopped answering, and the job was kept stopped.");
+    expect(text(row(kept({ attention: null })))).toContain("The agent asked for a larger sandbox, and the job was kept stopped.");
+  });
+});
+
 describe("the idle inbox card", () => {
   test("offers Stop beside the message box", () => {
     const interrupted = card({ stage: "implementing", attention: { kind: "interrupted", turn: TurnId.parse("turn_a") }, acts: { ...card().acts, stage: "implementing" } });

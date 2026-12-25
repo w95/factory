@@ -1,6 +1,6 @@
-import { actorOf, attemptBranch, AttemptNumber, factoryEventId, JOB_LIMITS, type JobId, RepoFullName, SANDBOX_OPTION, SandboxId, sandboxAskMoveId, sandboxKeptStoppedMoveId, sandboxQuestionId, SnapshotId } from "@factory/core";
-import { type Claimed, claimJob, createDatabase, type Database, insertEvents, loadPrHandoff, loadTurnProgress, moveStage, type NewEvent, readStream, recordIntent, recordPrHead, recordPrResult, recordTurnFact, repoStream, schema, type TurnFact } from "@factory/db";
-import { turnEnded } from "@factory/events";
+import { actorOf, attemptBranch, AttemptNumber, factoryEventId, JOB_LIMITS, type JobId, RepoFullName, SandboxId, sandboxAskMoveId, sandboxKeptStoppedMoveId, sandboxQuestionId, SnapshotId, type TurnId } from "@factory/core";
+import { appendTurnLines, type Claimed, claimJob, createDatabase, type Database, insertEvents, loadPrHandoff, loadTurnProgress, moveStage, type NewEvent, readStream, recordIntent, recordPrHead, recordPrResult, recordTurnFact, repoStream, schema, type TurnFact } from "@factory/db";
+import { checkpointPushed, turnEnded } from "@factory/events";
 import { migrate } from "@factory/db/migrate";
 import { prReader, supersededMarker } from "@factory/github";
 import { describeDb, FakeGitHub, freshDatabase, NO_LIMIT, started, type Started, type TestDatabase } from "@factory/testing";
@@ -232,9 +232,20 @@ describeDb("the sandbox question through the reactor", () => {
   const jobRow = async (job: JobId) => (await pg.db.select().from(schema.jobs).where(eq(schema.jobs.id, job)))[0]!;
   const repoPlan = async () => (await pg.db.select({ plan: schema.repos.sandboxPlan }).from(schema.repos).where(eq(schema.repos.fullName, frozenRepo)))[0]?.plan;
   const factsOf = async (stream: string, type: string) => (await readStream(pg.db, stream)).filter((e) => e.type === type);
+  const AGENT_REASON = "bun test was killed at 4 GB";
+  const saved = { branch: "factory/frozen-wip", sha: "c".repeat(40), base: "e".repeat(40), worktree: { branch: "factory/frozen-wip-api", sha: "f".repeat(40), name: "feat/api", path: "/workspace/frozen/.worktrees/api" } };
+  const savedCheckpoint = (turn: TurnId): NewEvent => ({
+    type: checkpointPushed,
+    source: "workflows",
+    payload: { turn_id: turn, branch: saved.branch, sha: saved.sha, tree_sha: "a".repeat(40), files: 3, base_sha: saved.base, worktrees: [{ branch: saved.worktree.branch, sha: saved.worktree.sha, files: 1, name: saved.worktree.name, path: saved.worktree.path }] },
+    idempotencyKey: `checkpoint:${turn}:saved`,
+  });
 
-  /** A turn after attempt 1's PR froze its sandbox: the turn ends failed_sandbox with reason frozen and the job waits on the question. */
-  async function frozenWithPr() {
+  /**
+   * A turn after attempt 1's PR froze its sandbox: the turn ends failed_sandbox with reason frozen and the job waits on the
+   * question. `asked`: instead its agent asked for a larger sandbox, and the turn ends done, with a checkpoint saved or none.
+   */
+  async function frozenWithPr(asked?: { saved: boolean }) {
     const c: Started<Claimed> = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Build the site", repo: frozenRepo, claimedBy: "owner" }, NO_LIMIT).then(started);
     const facts: TurnFact[] = [
       { kind: "sandbox_reserved", name: "fx-frozen", recipeHash: null, plan: "2c-4g" },
@@ -256,7 +267,11 @@ describeDb("the sandbox question through the reactor", () => {
       });
     };
     await moveNow("implementing", factoryEventId("changes", "review", "r1"));
-    await moveNow("waiting", sandboxAskMoveId(c.turn), [{ type: turnEnded, source: "workflows", payload: { turn_id: c.turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: 0.5, reason: "frozen" }, idempotencyKey: `turn-ended:${c.turn}` }]);
+    if (asked) await pg.db.transaction((tx) => appendTurnLines(tx, { job: c.job, turn: c.turn }, [{ kind: "event", seq: 1, event: { type: "larger_sandbox.requested", payload: { reason: AGENT_REASON } } }]));
+    const end = asked
+      ? [...(asked.saved ? [savedCheckpoint(c.turn)] : []), { type: turnEnded, source: "workflows", payload: { turn_id: c.turn, outcome: "done", last_seq: 1, cost_usd: 0.5, reason: "agent_request" }, idempotencyKey: `turn-ended:${c.turn}` }]
+      : [{ type: turnEnded, source: "workflows", payload: { turn_id: c.turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: 0.5, reason: "frozen" }, idempotencyKey: `turn-ended:${c.turn}` }];
+    await moveNow("waiting", sandboxAskMoveId(c.turn), end);
     await Bun.sleep(5);
     const github = new FakeGitHub();
     github.seedRepo(frozenRepo, { "README.md": "hi\n" });
@@ -294,7 +309,7 @@ describeDb("the sandbox question through the reactor", () => {
     expect(await jobRow(c.job)).toMatchObject({ stage: "waiting", question: { id: question, sandbox: { cause: "frozen", plan: "2c-4g" } } });
 
     const requestId = randomUUID();
-    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: SANDBOX_OPTION.upgrade, text: "", requestId })).toMatchObject({ ok: true });
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: 0, text: "", requestId })).toMatchObject({ ok: true });
     await advanceJob(deps, { job: c.job });
     expect(await repoPlan(), "no size picked: the next one up").toBe("4c-8g");
     expect((await factsOf(repoStream(frozenRepo), "repo.policy_changed")).map((e) => [e.source, e.payload])).toEqual([["workflows", { by: OWNER.actor, request_id: requestId, changes: { sandbox_plan: { from: "2c-4g", to: "4c-8g" } } }]]);
@@ -312,10 +327,51 @@ describeDb("the sandbox question through the reactor", () => {
     expect(github.calls.filter((call) => call.method === "PATCH" && /\/pulls\/\d+$/.test(call.path))).toHaveLength(1);
   });
 
+  test("the agent's request keeps its sandbox, and migrate starts attempt 2 with the checkpoint and the agent's reason on its record", async () => {
+    await pg.db.update(schema.repos).set({ sandboxPlan: "2c-4g" }).where(eq(schema.repos.fullName, frozenRepo));
+    const { c, deps, terminated, question } = await frozenWithPr({ saved: true });
+    await advanceJob(deps, { job: c.job });
+    expect(terminated, "Continue on this size needs the sandbox, so it is kept").toEqual([]);
+    const asked = (await jobRow(c.job)).question;
+    expect(asked).toMatchObject({ options: ["Upgrade and start over", "Upgrade and migrate the files", "Continue on this size", "Keep stopped"], sandbox: { cause: "agent_request", reason: AGENT_REASON, checkpoint: { files: 3, worktrees: 1 } } });
+
+    const requestId = randomUUID();
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: 1, text: "", requestId })).toMatchObject({ ok: true });
+    await advanceJob(deps, { job: c.job });
+    expect(terminated, "the old sandbox goes before attempt 2 starts").toEqual([frozenSandbox]);
+    expect(await repoPlan()).toBe("4c-8g");
+    expect(await jobRow(c.job)).toMatchObject({ stage: "queued", attempt: 2, retry: null, question: null });
+    const [opened, requested] = await readStream(pg.db, `attempt:${c.job}#2`);
+    const [pushed] = await factsOf(`attempt:${c.job}#1`, "checkpoint.pushed");
+    expect(opened?.payload).toMatchObject({
+      retry: {
+        of: 1,
+        failure: { cause: "sandbox", outcome: "done" },
+        upgrade: { from: "2c-4g", to: "4c-8g", cause: "agent_request", reason: AGENT_REASON },
+        migrate: { at: pushed!.createdAt.toISOString(), base_sha: saved.base, main: { branch: saved.branch, sha: saved.sha }, worktrees: [saved.worktree] },
+      },
+    });
+    expect((requested?.payload as { prompt: string }).prompt).toContain(`The agent of the previous run asked for a larger sandbox than its 2 CPU, 4 GB. Its reason: "${AGENT_REASON}".`);
+  });
+
+  test("Continue on this size resumes attempt 1 on the same sandbox with an answer turn that says the request was declined", async () => {
+    const { c, deps, starts, terminated, question } = await frozenWithPr({ saved: false });
+    expect((await jobRow(c.job)).question?.options).toEqual(["Upgrade and start over", "Continue on this size", "Keep stopped"]);
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: 1, text: "", requestId: randomUUID() })).toMatchObject({ ok: true });
+    await advanceJob(deps, { job: c.job });
+    expect(terminated).toEqual([]);
+    expect(await jobRow(c.job)).toMatchObject({ stage: "queued", attempt: 1, stageEventId: factoryEventId("resume", question), retry: null });
+    const [request] = (await factsOf(`attempt:${c.job}#1`, "turn.requested")).slice(-1);
+    expect(request?.payload).toMatchObject({ n: 2, cause: { kind: "answer", question } });
+    expect((request?.payload as { prompt: string }).prompt).toContain("You asked for a larger sandbox. The owner declined: continue on this sandbox, at its current size (2 CPU, 4 GB).");
+    expect(starts.filter((key) => key.startsWith("runTurn:")), "the answer turn is dispatched").toHaveLength(1);
+    expect(await readStream(pg.db, `attempt:${c.job}#2`)).toEqual([]);
+  });
+
   test("Keep stopped fails the job with cause sandbox and leaves the repo's size alone", async () => {
     await pg.db.update(schema.repos).set({ sandboxPlan: "2c-4g" }).where(eq(schema.repos.fullName, frozenRepo));
     const { c, deps, terminated, question } = await frozenWithPr();
-    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: SANDBOX_OPTION.keepStopped, text: "", requestId: randomUUID() })).toMatchObject({ ok: true });
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "answer", questionId: question, option: 1, text: "", requestId: randomUUID() })).toMatchObject({ ok: true });
     await advanceJob(deps, { job: c.job });
     expect(await jobRow(c.job)).toMatchObject({ stage: "failed", attempt: 1, stageEventId: sandboxKeptStoppedMoveId(question), question: null });
     expect(terminated).toEqual([frozenSandbox]);

@@ -34,6 +34,9 @@ interface CheckpointSet {
   branch: string;
   set: ChangeSet;
   isMain: boolean;
+  /** A worktree's own branch and directory. */
+  name?: string;
+  path?: string;
 }
 
 function setsOf(deps: TurnDeps, p: TurnProgress, read: CheckpointRead): CheckpointSet[] {
@@ -45,7 +48,7 @@ function setsOf(deps: TurnDeps, p: TurnProgress, read: CheckpointRead): Checkpoi
       deps.log("a worktree was left out of the checkpoint", { turn: p.turn.id, branch: worktree.branch, reason: `another worktree already saves to ${branch}` });
       continue;
     }
-    sets.push({ branch, set: worktree.set, isMain: false });
+    sets.push({ branch, set: worktree.set, isMain: false, name: worktree.branch, ...(worktree.path !== undefined && { path: worktree.path }) });
   }
   return sets.filter((s) => hasChanges(s.set));
 }
@@ -93,13 +96,14 @@ export async function takeCheckpoint(deps: TurnDeps, p: TurnProgress, sandboxId:
   if (!failed && memory) memory.digest = digest;
   if (!pushed.some((s) => s.result.commit === "created")) return pushed.length > 0 ? "unchanged" : "skipped";
 
-  const asPushed = ({ branch, result }: (typeof pushed)[number]): PushedCheckpoint => ({ branch, sha: result.sha, treeSha: result.treeSha, files: result.files });
+  const asPushed = ({ branch, result, name, path }: (typeof pushed)[number]): PushedCheckpoint => ({ branch, sha: result.sha, treeSha: result.treeSha, files: result.files, ...(name !== undefined && { name }), ...(path !== undefined && { path }) });
   const main = pushed.find((s) => s.isMain);
   await recordCheckpoint(deps.db, {
     job: p.job.id,
     attempt: p.attempt,
     turn,
     branch: checkpointBranch(p.job.key),
+    baseSha: handoff.base.sha,
     main: main ? { sha: main.result.sha, treeSha: main.result.treeSha, files: main.result.files } : null,
     worktrees: pushed.filter((s) => !s.isMain).map(asPushed),
   });
@@ -143,6 +147,14 @@ async function boundedCheckpoint(deps: TurnDeps, p: TurnProgress, sandboxId: San
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** One last checkpoint before a turn's end is recorded, bounded like the loop's. Never throws, never changes the end. */
+export function takeFinalCheckpoint(deps: TurnDeps, p: TurnProgress, sandboxId: SandboxId): Promise<void> {
+  if (!deps.checkpoints) return Promise.resolve();
+  return boundedCheckpoint(deps, p, sandboxId, { digest: null }, new AbortController().signal).catch((error: unknown) =>
+    deps.log("the final checkpoint failed", { turn: p.turn.id, error: String(error) }),
+  );
 }
 
 /** Checkpoints the running turn on its own timer until stop(). A checkpoint never changes or holds up the turn's end. */

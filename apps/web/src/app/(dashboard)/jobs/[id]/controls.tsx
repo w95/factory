@@ -182,7 +182,7 @@ export function QuestionCard({ job, question, answered, blocked = null, page }: 
   );
 }
 
-/** The factory's sandbox question on the job page: the shared size picker and its two choices, in the question card's frame. */
+/** The factory's sandbox question on the job page: the shared size picker and one button per option the question has, in the question card's frame. */
 export function SandboxQuestionCard({ job, question, sandbox, answered, blocked = null }: { job: string; question: CardQuestion; sandbox: SandboxQuestion; answered: GivenAnswer | undefined; blocked?: No | null }) {
   const unreachable = useUnreachable();
   const answer = useSandboxAnswer({ job, question, sandbox, locked: answered !== undefined || blocked !== null || unreachable !== null, textClass: "font-medium" });

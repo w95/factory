@@ -22,7 +22,7 @@ export const NO_TEXT: Readonly<Record<ActionRefusal, string>> = {
   no_sandbox: "This attempt has no sandbox to run in. Its first turn attaches one, and a failed job's sandbox is released after 3 days.",
 };
 
-type SandboxAnswerRefusal = Extract<IntentRefusal, { refusal: "sandbox_not_larger" | "sandbox_largest" | "sandbox_unclear" }>;
+type SandboxAnswerRefusal = Extract<IntentRefusal, { refusal: "sandbox_not_larger" | "sandbox_largest" | "sandbox_no_checkpoint" | "sandbox_continue_not_offered" | "sandbox_unclear" }>;
 
 const ranOn = (plan: SandboxPlan | null) => sandboxPlanLabel(plan ?? RENDER_DEFAULT_SANDBOX_PLAN);
 
@@ -33,8 +33,12 @@ export function sandboxAnswerMessage(refusal: SandboxAnswerRefusal): string {
       return `${refusal.picked ? sandboxPlanLabel(refusal.picked) : "That size"} is not larger than the ${ranOn(refusal.current)} the sandbox ran on. Pick a larger size.`;
     case "sandbox_largest":
       return `The sandbox already ran on the largest size, ${ranOn(refusal.current)}, so there is no larger one to start over on.`;
+    case "sandbox_no_checkpoint":
+      return "The attempt saved no checkpoint, so there are no files to migrate. Pick Upgrade and start over instead.";
+    case "sandbox_continue_not_offered":
+      return "The sandbox stopped answering, so the job cannot continue on it. Pick an upgrade or Keep stopped.";
     case "sandbox_unclear":
-      return "Pick Upgrade and start over or Keep stopped.";
+      return "Pick one of the sandbox question's options.";
   }
 }
 

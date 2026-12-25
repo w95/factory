@@ -1,11 +1,13 @@
-import { type CredentialSource, type RepoFullName, SANDBOX_IDLE_TAIL_MS, type SandboxId, sandboxCredential, sandboxMemoryEnv, type SnapshotId, type TurnProgress } from "@factory/core";
+import { type CredentialSource, type RepoFullName, SANDBOX_IDLE_TAIL_MS, type SandboxId, type SandboxMigrate, sandboxCredential, sandboxMemoryEnv, type SnapshotId, type TurnProgress, type WorkspaceRestore } from "@factory/core";
 import { loadTurnProgress, recordTurnFact } from "@factory/db";
 import type { NetworkPolicy, SandboxInfo, SandboxStatus } from "@factory/sandbox";
 import { FACTORY_ROOT } from "@factory/driver/host";
 import { randomBytes } from "node:crypto";
+import { posix } from "node:path";
 import { Refused } from "../failure";
 import { createFromReadySnapshot, readySnapshot, type WarmFor } from "../snapshot-sandbox";
 import type { CloneCredential, GitHubBlock, TurnDeps, WorkspaceSource } from "./deps";
+import { neededShas, type RestorePlan, restoreOf, restorePlanOf, unrestorable } from "./restore";
 
 const q = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 
@@ -54,7 +56,7 @@ export async function attachSandbox(deps: TurnDeps, p: TurnProgress, name: strin
   return { kind: "attached", sandboxId: sandbox.id };
 }
 
-export type Prepared = { kind: "prepared"; path: string; baseSha: string; mode: WorkspaceSource["mode"] } | { kind: "blocked"; outcome: GitHubBlock };
+export type Prepared = { kind: "prepared"; path: string; baseSha: string; mode: WorkspaceSource["mode"]; restore?: WorkspaceRestore } | { kind: "blocked"; outcome: GitHubBlock };
 
 export const TOKEN_LEFT_EXIT = 3;
 export const NO_MAIN_EXIT = 4;
@@ -90,7 +92,12 @@ function withToken(tokenFile: string, root: string, user: string | null, dir: st
 
 const authHeader = `export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$token" | base64 | tr -d '\\n')"`;
 
-export async function prepareWorkspace(deps: TurnDeps, p: TurnProgress, sandboxId: SandboxId): Promise<Prepared> {
+/**
+ * Clones main into the checkout. With `migrate`, the checkout is then put at the checkpoint's base with the checkpoint's
+ * files as uncommitted changes, and each saved worktree under the workspace root is recreated; what was restored is
+ * kept in a file under the factory root, so a retry that finds the checkout does nothing again.
+ */
+export async function prepareWorkspace(deps: TurnDeps, p: TurnProgress, sandboxId: SandboxId, migrate: SandboxMigrate | null = null): Promise<Prepared> {
   const { source } = deps;
   const access = source.mode === "clone" ? await source.access(p.job.repo) : null;
   if (access?.kind === "blocked") return access;
@@ -111,20 +118,25 @@ export async function prepareWorkspace(deps: TurnDeps, p: TurnProgress, sandboxI
       `${git} -C ${dir} rev-parse -q --verify HEAD >/dev/null || ${git} -C ${dir} commit -q --allow-empty -m 'factory scratch'`,
       `${git} -C ${dir} rev-parse HEAD`,
     ]);
-    return { kind: "prepared", path, baseSha, mode: source.mode };
+    return { kind: "prepared", path, baseSha, mode: source.mode, ...(migrate && { restore: unrestorable(restorePlanOf(root, p.job.key, migrate)) }) };
   }
-  const checkout = await deps.sandboxes.exec(sandboxId, [...ownDir(privateDir(deps), "0700"), `test -d ${dir}/.git`].join("\n"));
-  if (checkout.exitCode === 0) return { kind: "prepared", path, baseSha: await runPrepare(deps, sandboxId, ["set -e", ...holdLock(deps, p.job.key), `${git} -C ${dir} rev-parse HEAD`]), mode: source.mode };
+  const plan = migrate && restorePlanOf(root, p.job.key, migrate);
+  const marker = q(`${privateDir(deps)}/${p.job.key}.restore`);
+  const prepared = (out: string[]): Prepared => ({ kind: "prepared", path, baseSha: out.at(-1) ?? "", mode: source.mode, ...(plan && { restore: restoreOf(plan, out) }) });
+  const checkout = await deps.sandboxes.exec(sandboxId, [...ownDir(privateDir(deps), "0700"), `test -d ${dir}/.git`, ...(plan ? [`test -f ${marker}`] : [])].join("\n"));
+  if (checkout.exitCode === 0) return prepared(await runPrepareLines(deps, sandboxId, ["set -e", ...holdLock(deps, p.job.key), ...(plan ? [`cat ${marker}`] : []), `${git} -C ${dir} rev-parse HEAD`]));
 
   const credential = await source.mint(p.job.repo);
   try {
     const tokenFile = `${privateDir(deps)}/${p.job.key}.${randomBytes(6).toString("hex")}`;
     await deps.sandboxes.writeFile(sandboxId, tokenFile, credential.token);
     const tmp = q(`${root}/.${p.job.key}.clone`);
-    const baseSha = await runPrepare(deps, sandboxId, [
+    const restore = plan && restoreLines(deps, p.job.key, plan, { dir, tmp, git, marker, cloneUrl: credential.cloneUrl });
+    const out = await runPrepareLines(deps, sandboxId, [
       "set -e",
       ...withToken(tokenFile, root, user, dir),
       ...holdLock(deps, p.job.key),
+      ...(restore ? ownDir(bundleDir(deps), "0755") : []),
       `token=$(cat ${q(tokenFile)}); rm -f ${q(tokenFile)}`,
       `if [ ! -d ${dir}/.git ]; then`,
       `  rm -rf ${tmp}`,
@@ -136,15 +148,104 @@ export async function prepareWorkspace(deps: TurnDeps, p: TurnProgress, sandboxI
       "    exit 1",
       "  fi",
       "  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0",
+      ...(restore?.main ?? []),
       `  mv ${tmp} ${dir}`,
       "fi",
+      ...(restore?.worktrees ?? []),
       `${git} -C ${dir} rev-parse HEAD`,
     ]);
-    return { kind: "prepared", path, baseSha, mode: source.mode };
+    return prepared(out);
   } finally {
     await revoke(deps, credential);
   }
 }
+
+interface RestorePaths {
+  dir: string;
+  tmp: string;
+  /** git as the agent's user. */
+  git: string;
+  marker: string;
+  cloneUrl: string;
+}
+
+/**
+ * `main` runs in the clone before it is moved into place, so the checkout appears whole or not at all: root fetches the
+ * recorded commits by sha into its mirror under the factory root, with the token in a header as refreshBase does, and
+ * the agent's user takes them from a bundle. A commit that cannot be fetched leaves the fresh clone. `worktrees` runs
+ * once the checkout is in place and writes the marker the reuse path reads. Every name and path is quoted.
+ */
+function restoreLines(deps: Pick<TurnDeps, "driver">, key: string, plan: RestorePlan, { dir, tmp, git, marker, cloneUrl }: RestorePaths): { main: string[]; worktrees: string[] } {
+  const { migrate, places } = plan;
+  const mirror = q(`${privateDir(deps)}/${key}.git`);
+  const bundle = q(`${bundleDir(deps)}/${key}.restore.bundle`);
+  const mainMarker = q(`${privateDir(deps)}/${key}.restore-main`);
+  const shas = neededShas(plan).map(q).join(" ");
+  const base = q(migrate.base_sha);
+  const saved = migrate.main && q(migrate.main.sha);
+  const rootGit = "git -c gc.auto=0 -c maintenance.auto=false";
+  const main = [
+    `  rm -f ${mainMarker} ${marker}`,
+    `  has() { ${git} -C ${tmp} cat-file -e "$1^{commit}" 2>/dev/null; }`,
+    "  missing=",
+    `  for s in ${shas}; do has "$s" || missing="$missing $s"; done`,
+    '  if [ -n "$missing" ]; then',
+    "    (",
+    "      export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null",
+    `      [ -d ${mirror} ] || git init -q --bare ${mirror}`,
+    `      ${authHeader}`,
+    "      i=0",
+    "      for s in $missing; do",
+    `        LC_ALL=C ${rootGit} -C ${mirror} -c credential.helper= -c core.askPass= fetch -q --no-tags -- ${q(cloneUrl)} "+$s:refs/factory/restore/$i" >/dev/null 2>&1 || true`,
+    "        i=$((i+1))",
+    "      done",
+    "    )",
+    `    refs=$(${rootGit} -C ${mirror} for-each-ref --format='%(refname)' refs/factory/restore)`,
+    '    if [ -n "$refs" ]; then',
+    `      cloned=$(${git} -C ${tmp} rev-parse HEAD)`,
+    `      if ${rootGit} -C ${mirror} cat-file -e "$cloned^{commit}" 2>/dev/null; then since="^$cloned"; else since=; fi`,
+    `      if [ "$(${rootGit} -C ${mirror} rev-list --count $refs $since)" != 0 ]; then`,
+    `        ${rootGit} -C ${mirror} bundle create -q ${bundle} $refs $since 2>/dev/null`,
+    `        chmod 0644 ${bundle}`,
+    `        ${git} -C ${tmp} fetch -q --no-tags ${bundle} '+refs/factory/restore/*:refs/factory/restore/*' >/dev/null 2>&1 || true`,
+    `        rm -f ${bundle}`,
+    `        ${git} -C ${tmp} for-each-ref --format='delete %(refname)' refs/factory/restore | ${git} -C ${tmp} update-ref --stdin`,
+    "      fi",
+    `      ${rootGit} -C ${mirror} for-each-ref --format='delete %(refname)' refs/factory/restore | ${rootGit} -C ${mirror} update-ref --stdin`,
+    "    fi",
+    "  fi",
+    "  restored=failed",
+    `  if has ${base}${saved ? ` && has ${saved}` : ""}; then`,
+    `    ${git} -C ${tmp} reset -q --hard ${base}`,
+    ...(saved ? [`    ${git} -C ${tmp} read-tree -u --reset ${saved}`, `    ${git} -C ${tmp} reset -q`, "    restored=restored"] : ["    restored=nothing_saved"]),
+    "  fi",
+    `  echo "$restored" > ${mainMarker}`,
+  ];
+  const tried = migrate.worktrees.flatMap((w, i) => (places[i] === "inside" ? [`  wt ${q(w.name)} ${q(posixPath(w.path))} ${q(w.sha)} ${i}`] : []));
+  const worktrees = [
+    `if [ ! -f ${marker} ]; then`,
+    `  restored=$(cat ${mainMarker} 2>/dev/null || echo failed)`,
+    "  wt() {",
+    `    if [ "$restored" = failed ] || ! ${git} -C ${dir} cat-file -e "$3^{commit}" 2>/dev/null; then echo "wt $4 failed"; return 0; fi`,
+    '    if [ ! -f "$2/.git" ]; then',
+    `      if ! ${git} -C ${dir} check-ref-format --branch "$1" >/dev/null 2>&1; then echo "wt $4 failed"; return 0; fi`,
+    '      if [ -e "$2" ] && [ -n "$(ls -A "$2" 2>/dev/null)" ]; then echo "wt $4 failed"; return 0; fi',
+    `      if ! ${git} -C ${dir} worktree add -q --no-checkout -B "$1" -- "$2" ${base} >/dev/null 2>&1; then echo "wt $4 failed"; return 0; fi`,
+    "    fi",
+    `    if ${git} -C "$2" read-tree -u --reset "$3" >/dev/null 2>&1 && ${git} -C "$2" reset -q >/dev/null 2>&1; then echo "wt $4 restored"; else echo "wt $4 failed"; fi`,
+    "  }",
+    `  {`,
+    `    echo "main $restored"`,
+    ...tried,
+    `  } > ${marker}.tmp`,
+    `  mv ${marker}.tmp ${marker}`,
+    "fi",
+    `cat ${marker}`,
+  ];
+  return { main, worktrees };
+}
+
+const posixPath = (path: string) => posix.normalize(path).replace(/\/+$/, "");
 
 const AGENT_CONFIG_OFF = ["core.hooksPath=/dev/null", "gc.auto=0", "maintenance.auto=false", "core.alternateRefsCommand=", "core.alternateRefsPrefixes=", "core.fsmonitor=false"]
   .map((c) => `-c ${c}`)
@@ -299,12 +400,17 @@ export async function checkoutCommit(deps: CheckoutDeps, sandboxId: SandboxId, t
 }
 
 async function runPrepare(deps: Pick<TurnDeps, "sandboxes">, sandboxId: SandboxId, lines: string[], via: "clone" | "fetch" = "clone"): Promise<string> {
+  return (await runPrepareLines(deps, sandboxId, lines, via)).at(-1) ?? "";
+}
+
+/** Every line the script printed; the last is the checkout's HEAD. */
+async function runPrepareLines(deps: Pick<TurnDeps, "sandboxes">, sandboxId: SandboxId, lines: string[], via: "clone" | "fetch" = "clone"): Promise<string[]> {
   const run = await deps.sandboxes.exec(sandboxId, lines.join("\n"));
   const stderr = run.stderr.trim().slice(-2_000);
   if (run.exitCode === TOKEN_LEFT_EXIT) throw new Refused(`the clone token was still in the sandbox after the ${via} (${stderr.slice(0, 500)}); the checkout was removed`);
   if (run.exitCode === NO_MAIN_EXIT) throw new Refused(`the repo has no main branch to ${via}: ${stderr}`);
   if (run.exitCode !== 0) throw new Error(`${via === "clone" ? "prepare_workspace" : "refresh_base"} exited ${run.exitCode}: ${stderr}`);
-  return run.stdout.trim().split("\n").at(-1) ?? "";
+  return run.stdout.trim().split("\n");
 }
 
 async function revoke(deps: Pick<TurnDeps, "log">, credential: CloneCredential): Promise<void> {
