@@ -198,6 +198,21 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
       expect(readFileSync(`${dir}/spec.md`, "utf8"), "a missing file is uploaded again").toBe("# Spec\nThe header is blue.\n");
       expect(readFileSync(`${dir}/mock.png`, "utf8"), "a file already there is not uploaded twice").toBe("kept as it is");
 
+      await settleScratchPr(s.claimed);
+      const p = await loadTurnProgress(pg.db, s.claimed.turn);
+      const at = { job: p.job, attempt: { n: p.attempt, version: p.attemptVersion } };
+      const message = (prompt: string) => ({ kind: "steer", cause: { kind: "follow_up", after: s.claimed.turn }, prompt, model: null, resume: "previous" }) as const;
+      const promptOfTurn = async (prompt: string, runId: string) => {
+        const requested = await pg.db.transaction((tx) => requestTurn(tx, at, message(prompt), NO_LIMIT));
+        if (requested.kind !== "requested") throw new Error(`expected requested, got ${requested.kind}`);
+        await expect(runTurn({ ...s.deps, crash: throwOnNthHit("after-input", 1).hook }, requested.turn, run(runId))).rejects.toBeInstanceOf(Crash);
+        return { resume: (await loadTurnProgress(pg.db, requested.turn)).turn.resume, prompt: TurnInput.parse(JSON.parse(readFileSync(turnPaths(`${api.root}/factory`, requested.turn).input, "utf8"))).prompt };
+      };
+      await pg.db.update(schema.turns).set({ sessionId: null }).where(eq(schema.turns.job, s.claimed.job));
+      const fresh = await promptOfTurn("use the mock's colors", "trn-files-fresh");
+      expect(fresh.resume, "no earlier turn recorded a session").toBeNull();
+      expect(fresh.prompt, "a later turn that opens a session is told of the files too").toContain(`use the mock's colors\n\nThe person who filed the task attached these files.`);
+
       const { s: plain } = await clean();
       expect(await placeAttachments(plain.deps, plain.claimed.job, sandboxId), "a job with no file touches no sandbox").toEqual({ dir, files: [] });
       const plainInput = StoredTurnInput.parse(JSON.parse(readFileSync(turnPaths(`${api.root}/factory`, plain.claimed.turn).input, "utf8")));
