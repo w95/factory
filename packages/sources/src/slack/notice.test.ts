@@ -42,6 +42,7 @@ const card = (over: Partial<BoardCard> = {}): BoardCard => ({
     spend: NO_JOB_SPEND,
     pr: null,
     dismissedItem: null,
+    memoryLimitNote: null,
     driver: null,
     live: null,
     attention: { kind: "question", id: QuestionId.parse("q:turn_x:1"), text: "Which <token> & key? ghp_abcdefghijklmnopqrstuvwxyz0123", options: ["Keep", "Rotate"] },

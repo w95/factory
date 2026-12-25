@@ -5,6 +5,7 @@ import { CLOCK_TYPES, HUMAN_TYPES } from "@factory/events";
 import { sql } from "drizzle-orm";
 import type { PrFold } from "./pr-fold";
 import type { QuestionRow } from "./question";
+import type { MemoryLimitNoteRow } from "./memory-limit";
 import type { ReactorFailureRow } from "./reactor-failures";
 import { bigint, bigserial, boolean, check, customType, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
@@ -174,6 +175,8 @@ export const jobs = pgTable(
     retry: jsonb("retry").$type<RetryRow>(),
     dismissedItem: text("dismissed_item").$type<ItemKey>(),
     reactorFailure: jsonb("reactor_failure").$type<ReactorFailureRow>(),
+    /** The newest memory_limit.raised of any attempt, for the Inbox note. */
+    memoryLimitNote: jsonb("memory_limit_note").$type<MemoryLimitNoteRow>(),
     driver: text("driver"),
     driverSince: timestamp("driver_since", { withTimezone: true }),
     driverActiveAt: timestamp("driver_active_at", { withTimezone: true }),

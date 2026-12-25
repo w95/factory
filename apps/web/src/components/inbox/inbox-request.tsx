@@ -20,6 +20,8 @@ import { cn } from "@/lib/utils";
 import { type AnswerState, answerQuestion, type ControlFormState, controlJob, type DismissState, dismissItem, type MergeFormState, approveMerge, type RetryJobState, type RevertFormState, retryJob, retryRevert } from "../../jobs/actions";
 import { NO_TEXT } from "../../jobs/refusals";
 import { FAILURE_TEXT, formatAge, outcomeText, retryWaitOf } from "../../live/format";
+import { memoryNoteText } from "../../live/memory-limit-text";
+import { repoSettingsPath } from "../repos/open-param";
 import { keyLabel, KEYS } from "../palette/shortcuts";
 import { KIND, reasonOf, shortcutsOf, TONE_TINT, toneOf } from "./inbox-meta";
 
@@ -62,7 +64,8 @@ function Explanation({ item }: { item: InboxItem }) {
         Taken over by {attention.by === me.actor ? "you" : <Who actor={attention.by} />}, idle since <LocalTime iso={attention.activeAt.toISOString()} className="tabular-nums" />. The factory starts nothing on its own until the job is handed back.
       </>
     );
-  } else if (attention?.kind === "stuck") text = attention.text;
+  } else if (item.kind === "memory_limit" && card.memoryLimitNote) text = memoryNoteText(card.memoryLimitNote);
+  else if (attention?.kind === "stuck") text = attention.text;
   else if (item.kind === "failed") text = failedDetail(card);
   else if (attention?.kind === "pr_failed") {
     const reason = StoredPrFailure.safeParse(attention.reason);
@@ -492,6 +495,26 @@ function StuckRequest(props: KindProps) {
   return <Frame {...props} body={dismiss.body} actions={dismiss.actions} />;
 }
 
+function MemoryLimitRequest(props: KindProps) {
+  const { item } = props;
+  const can = useCan(item, props.at);
+  const dismiss = useDismiss(item, can.dismiss, keyOf(shortcutsOf(item, can).N, "N"));
+  return (
+    <Frame
+      {...props}
+      body={dismiss.body}
+      actions={
+        <>
+          {dismiss.actions}
+          <Button className={cn(press, "max-sm:flex-1")} variant="outline" render={<Link href={repoSettingsPath(item.card.repo)} />}>
+            Change the sandbox size
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
 const cardMotion = {
   enter: (dir: number) => ({ opacity: 0, y: 12 * dir, scale: 0.98 }),
   center: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.28, ease: easeOut } },
@@ -614,6 +637,8 @@ export function InboxRequest({ ref, reduce = false, drafts = noDrafts, ...rest }
         <IdleRequest {...props} />
       ) : item.kind === "stuck" ? (
         <StuckRequest {...props} />
+      ) : item.kind === "memory_limit" ? (
+        <MemoryLimitRequest {...props} />
       ) : (
         <HeldRequest {...props} />
       )}

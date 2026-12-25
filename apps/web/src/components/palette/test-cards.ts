@@ -18,6 +18,7 @@ export function boardCard({ n, title, stage, minutesAgo, repo = "acme/web" }: { 
     stageCause: null,
     stageEventId: null,
     dismissedItem: null,
+    memoryLimitNote: null,
     prDispatched: false,
     driver: null,
     attempt: 1,

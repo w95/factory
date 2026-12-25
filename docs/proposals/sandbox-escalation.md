@@ -1,6 +1,6 @@
 # Proposal: sandbox size, checkpoints and the upgrade question
 
-Status: slices 1, 2, 3 and 4 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
+Status: slices 1, 2, 3, 4 and 6 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
 
 ## Why
 
@@ -120,9 +120,11 @@ Built in slice 4, with these additions. [turn-contract.md](../turn-contract.md) 
 - A stopped job is one a person stopped. A job whose PR was closed on GitHub keeps its branches until it is pruned, like any failed job.
 - Removal is retried every 5 minutes for an hour, then recorded as kept. Prune waits up to 24 hours for a removal that keeps failing.
 
-### 6. Note when an agent raises a limit
+### 6. Note when an agent raises a limit (built)
 
 If a turn's command line sets a memory limit above the factory's (for example `--max-old-space-size`), the factory adds a note to the Inbox when the turn ends: this repo's builds want more memory, with a link to the repo's sandbox size. The job continues.
+
+Built in slice 6. `runTurn` reads the turn's command tool calls at `end_turn` and records `memory_limit.raised` when one sets `--max-old-space-size`, `-Xmx`, `-XX:MaxRAM` or `GOMEMLIMIT` above the limit of the sandbox's size. The Inbox shows the note only when nothing else about the job needs a person. It can be dismissed, ages out like a failed item, is never posted to Slack, and never holds a job back from archive or prune. A limit set past the clipped preview of a long command is missed.
 
 ## What this does not cover
 
@@ -145,4 +147,4 @@ Each slice is one pull request and is useful alone.
 3. Frozen detection, and the question with "upgrade and start over" and "keep stopped". **Built.**
 4. Checkpoints to the `-wip` branch, linked worktrees included. **Built.**
 5. "Upgrade and migrate the files", and the agent's `request_larger_sandbox` tool.
-6. The Inbox note when an agent raises a limit.
+6. The Inbox note when an agent raises a limit. **Built.**

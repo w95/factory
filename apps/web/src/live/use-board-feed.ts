@@ -25,6 +25,7 @@ const revive = (card: BoardCard): BoardCard => ({
         ? { ...card.attention, since: new Date(card.attention.since), activeAt: new Date(card.attention.activeAt) }
         : card.attention,
   driver: card.driver && { ...card.driver, since: new Date(card.driver.since), activeAt: new Date(card.driver.activeAt) },
+  memoryLimitNote: card.memoryLimitNote && { ...card.memoryLimitNote, at: new Date(card.memoryLimitNote.at) },
 });
 
 export const badgeOf = (state: Pick<BoardState, "cards">, now: Date): number => inboxOf(state.cards, now).length;

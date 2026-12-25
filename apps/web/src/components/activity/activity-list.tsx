@@ -101,6 +101,7 @@ const DISMISSED: Readonly<Record<InboxKind, string>> = {
   idle: "dismissed the interrupted turn of",
   held_idle: "dismissed the idle hold of",
   stuck: "dismissed the factory failure of",
+  memory_limit: "dismissed the memory note of",
 };
 
 /**

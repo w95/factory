@@ -51,6 +51,7 @@ export {
   settleMcpCall,
   turnOfMcpToken,
 } from "./mcp";
+export { type MemoryLimitNoteRow, memoryLimitNoteOf, recordMemoryLimitRaised, reservedPlanOf, turnCommandInputs } from "./memory-limit";
 export { type LogEvent, readJob, readStream, streamHead } from "./read";
 export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, repoSandboxPlan, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, type RepoSandboxPlanResult, seedRepo, setRepoEnabled, setRepoPolicy, setRepoSandboxPlan } from "./repos";
 export { listRepoRecipes, loadPinnedRecipe, loadRepoRecipe, noRecipeReadHolds, recipeHashOf, recordRecipeRead, type RepoRecipe, unreadRecipeRepos } from "./recipes";

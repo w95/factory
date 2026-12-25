@@ -6,6 +6,7 @@ import { ActorNamesProvider } from "@/components/activity/actor-names";
 import { BoardCard as Card } from "@/components/board/board-card";
 import { ComputeRateProvider } from "@/components/compute-rate";
 import { MeProvider } from "@/components/me";
+import { repoSettingsPath } from "../repos/open-param";
 import { InboxRequest } from "./inbox-request";
 
 const ME = ActorId.parse("user:me");
@@ -37,6 +38,7 @@ const card = (over: Partial<BoardCard> = {}): BoardCard => ({
   attention: null,
   ci: null,
   evidence: null,
+  memoryLimitNote: null,
   acts: { stage: "pr", attempt: 1, stopRequested: false, prState: "open", decision: null, merging: null, watch: null, retryOpen: false, dismissible: null, turns: 1, live: false, pushing: false, question: false, driver: null, commandOpen: false, commandsUnpushed: 0, sandbox: "none" },
   ...over,
 });
@@ -93,5 +95,18 @@ describe("the board card's hold chip", () => {
   test("reads Taken over by you for my hold and names another driver", () => {
     expect(text(wrap(<Card card={heldBy(ME)} now={Date.now()} movedAt={undefined} />))).toContain("Taken over by you");
     expect(text(wrap(<Card card={heldBy(OTHER)} now={Date.now()} movedAt={undefined} />))).toContain("Taken over by hubot");
+  });
+});
+
+describe("the memory note's inbox card", () => {
+  test("names what a command asked and what the sandbox gives, links to the repo's sandbox size, and offers Dismiss", () => {
+    const noted = card({ stage: "implementing", memoryLimitNote: { turn: TurnId.parse("turn_a"), plan: "2c-4g", raised: [{ runtime: "node", askedMb: 8192, limitMb: 3328 }], at: since }, acts: { ...card().acts, stage: "implementing" } });
+    const html = row(noted);
+    expect(text(html)).toContain("Builds want more memory");
+    expect(text(html)).toContain("A command set Node's memory limit to 8 GB. This repo's sandbox (2 CPU, 4 GB) gives its builds 3.2 GB.");
+    expect(html).toContain("Change the sandbox size");
+    expect(html).toContain(`href="${repoSettingsPath("acme/web").replaceAll("&", "&amp;")}"`);
+    expect(html).toContain("Dismiss");
+    expect(html).toContain(`name="item" value="${inboxItemOf(noted, NOW)!.key}"`);
   });
 });

@@ -1,4 +1,4 @@
-import { boardCard, type ControlReason, type HarnessId, inboxItemOf, type JobId, type JobSpend, modelSpendOf, type RepoFullName, type RetentionPolicy, retentionStep, type SettledWindow, settledAwake, SLACK_SYNC, type Stage } from "@factory/core";
+import { boardCard, type ControlReason, type HarnessId, inboxItemOf, isInboxNote, type JobId, type JobSpend, modelSpendOf, type RepoFullName, type RetentionPolicy, retentionStep, type SettledWindow, settledAwake, SLACK_SYNC, type Stage } from "@factory/core";
 import { controlRequested, deliveryRecorded, jobArchived, prOpened } from "@factory/events";
 import { and, eq, lt, ne, type SQL, sql } from "drizzle-orm";
 import { loadBoardRow } from "./board";
@@ -64,7 +64,8 @@ export function retainJob(db: Db, job: JobId, now: Date, policy: RetentionPolicy
     if (!row) return "gone";
     const [wake] = await tx.select({ wakeAt: jobWakes.wakeAt }).from(jobWakes).where(eq(jobWakes.job, job)).for("update");
     const board = await loadBoardRow(tx, job);
-    const needsPerson = board !== null && inboxItemOf(boardCard(board, now), now) !== null;
+    const item = board === null ? null : inboxItemOf(boardCard(board, now), now);
+    const needsPerson = item !== null && !isInboxNote(item.kind);
     const spend = (await jobSpends(tx, [{ id: job, attempt: row.attempt }])).get(job);
     const step = retentionStep({ ...row, wakeAt: wake?.wakeAt ?? null, needsPerson, settledAwake: settledAwake(spend?.awake ?? []) }, now, policy);
     switch (step.kind) {

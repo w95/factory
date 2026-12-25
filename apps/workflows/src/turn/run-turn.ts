@@ -9,6 +9,7 @@ import { jobPolicy, recordSignIn, turnCredential, writeBackLogin } from "./conne
 import type { TurnDeps } from "./deps";
 import { startCheckpoints } from "./checkpoint";
 import { attachSandbox, prepareWorkspace, refreshBase } from "./ensure-sandbox";
+import { noteRaisedMemoryLimits } from "./memory-limit";
 import { setupWorkspace } from "./setup-workspace";
 import { type StreamEnd, streamTurn } from "./stream-turn";
 
@@ -206,11 +207,13 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
       if (end.kind !== "sandbox_gone") await reapQuietly(deps, p, step.sandboxId);
       return writeBackAndEnd(deps, p, STREAM_OUTCOMES[end.kind]);
     }
-    case "end_turn":
+    case "end_turn": {
       await crash("after-finished-ingested");
       await writeBackLogin(deps, p);
-      if ((await recordTurnFact(db, p, await ended(deps, p, step.outcome))) === "recorded") await crash("after-turn-ended");
+      const noted = await noteRaisedMemoryLimits(deps, p);
+      if ((await recordTurnFact(db, noted, await ended(deps, noted, step.outcome))) === "recorded") await crash("after-turn-ended");
       return;
+    }
     case "dispatch_pr": {
       const input: OpenPrInput = { job: p.job.id, attempt: p.attempt, turn_id: p.turn.id, request_seq: step.requestSeq };
       const { runId: prRun } = await deps.tasks.start("openPr", [input], openPrKey(p.turn.id)).catch((error: unknown) => Promise.reject(new OpenPrNotStarted("could not start openPr", { cause: error })));

@@ -8,6 +8,7 @@ import { STEER_STAGES } from "./job-steps";
 import type { DecisionOutcome } from "./merge-decision";
 import type { ChecksAtHead, Readable } from "./pr-view";
 import type { Question } from "./questions";
+import type { MemoryLimitNote } from "./memory-limit";
 import { type ReactorFailures, reactorFailureText, shownFailure } from "./reactor-failure";
 import { mayOpenAttempt, type RetryRow } from "./retry";
 import { type Stage, STAGES, type StoredCause } from "./stages";
@@ -90,6 +91,8 @@ export interface BoardRow {
   prHead: string | null;
   /** jobs.reactor_failure: the attempt's running reactor failures and its newest give-up. */
   reactorFailure: ReactorFailures;
+  /** jobs.memory_limit_note: the newest turn of any attempt whose agent raised a memory limit. */
+  memoryLimitNote: MemoryLimitNote | null;
 }
 
 export interface SetupFailure {

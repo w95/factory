@@ -1,11 +1,12 @@
-import { actorOf, awakeSeconds, factoryEventId, ItemKey, type JobId, type Period, RepoFullName, type RetentionPolicy, SandboxId, SLACK_SYNC, SnapshotId } from "@factory/core";
+import { actorOf, awakeSeconds, boardCard, factoryEventId, inboxItemOf, ItemKey, type JobId, type Period, RepoFullName, type RetentionPolicy, SandboxId, SLACK_SYNC, SnapshotId } from "@factory/core";
 import { type ParsedLine, prOpened } from "@factory/events";
 import { parseDelivery } from "@factory/github";
 import { describeDb, freshDatabase, NO_LIMIT, signWebhook, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { listBoard } from "./board";
+import { listBoard, loadBoardRow } from "./board";
+import { recordMemoryLimitRaised } from "./memory-limit";
 import { type JobListFilter, listJobs, NO_JOB_FILTER } from "./job-list";
 import { recordDelivery } from "./deliveries";
 import { recordIntent } from "./intents";
@@ -141,6 +142,17 @@ describeDb("retention on Postgres", () => {
     const c = await failedJob();
     expect(await retainJob(pg.db, c.job, later(2), { ...policy, archiveAfterMs: DAY }), "the failure is in the inbox for 7 days").toBe("kept");
     expect(await retainJob(pg.db, c.job, later(8), { ...policy, archiveAfterMs: DAY })).toBe("archived");
+  });
+
+  test("a memory note in the inbox never keeps a finished job from being archived or pruned", async () => {
+    const c = await failedJob();
+    expect(await recordMemoryLimitRaised(pg.db, await loadTurnProgress(pg.db, c.turn), "2c-4g", [{ runtime: "node", askedMb: 8192, limitMb: 3328 }])).toBe("recorded");
+    await pg.db.transaction((tx) => moveStageNow(tx, c.job, { stage: "merged", eventId: factoryEventId("merged", "f".repeat(40)) }));
+    await settle(c.job);
+    const board = await loadBoardRow(pg.db, c.job);
+    expect(board && inboxItemOf(boardCard(board, later(2)), later(2))?.kind, "the note is still in the inbox").toBe("memory_limit");
+    expect(await retainJob(pg.db, c.job, later(2), { ...policy, archiveAfterMs: DAY })).toBe("archived");
+    expect(await retainJob(pg.db, c.job, later(3), { archiveAfterMs: DAY, pruneAfterMs: 2 * DAY })).toBe("pruned");
   });
 
   test("a retry clears archived_at, brings the job back to the board, and a later archive is a new fact", async () => {

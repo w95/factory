@@ -68,6 +68,7 @@ function frozenCard(plan: SandboxPlan | null): BoardCard {
     id: JOB,
     key: "d-frozen",
     title: "Frozen",
+    memoryLimitNote: null,
     harness: "claude",
     model: null,
     repo: RepoFullName.parse("acme/web"),

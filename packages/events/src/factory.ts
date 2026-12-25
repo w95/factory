@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/events/catalog.ts@21ce196
-import { AttachmentMetas, MCP_LIMITS, McpServerName, ActorId, ComputeRate, SandboxPlan, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnEndReason, TurnId, TurnKind, TurnOutcome, turnPrompt, isSandboxQuestionId, SANDBOX_OPTION, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
+import { AttachmentMetas, MCP_LIMITS, McpServerName, MEMORY_RUNTIMES, ActorId, ComputeRate, SandboxPlan, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnEndReason, TurnId, TurnKind, TurnOutcome, turnPrompt, isSandboxQuestionId, SANDBOX_OPTION, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
 import { z } from "zod";
 import { defineEvent } from "./define";
 import { ID_MAX, MODEL_MAX, TEXT_MAX, TITLE_MAX } from "./limits";
@@ -146,6 +146,21 @@ export const prDispatched = defineEvent(
   "pr.dispatched",
   1,
   z.strictObject({ turn_id: TurnId, request_seq: z.number().int().positive().nullable(), run_id: runId, generation: z.number().int().min(2).optional() }),
+);
+
+/** The turn's agent ran a command that set a runtime's memory limit above what the factory gave it on this plan. At most one per turn. */
+export const memoryLimitRaised = defineEvent(
+  "attempt",
+  "memory_limit.raised",
+  1,
+  z.strictObject({
+    turn_id: TurnId,
+    plan: SandboxPlan,
+    raised: z
+      .array(z.strictObject({ runtime: z.enum(MEMORY_RUNTIMES), asked_mb: z.number().int().positive(), limit_mb: z.number().int().positive() }))
+      .min(1)
+      .max(MEMORY_RUNTIMES.length),
+  }),
 );
 
 export const PR_FAILURES = ["no_github_app", "not_installed", "scratch_workspace", "truncated", "github_files", "secret_in_changes", "head_unknown", "open_failed", "no_changes", "pr_gone", "base_not_merged", "unresolved_markers", "base_changes_workflows", "invalid_recipe"] as const;

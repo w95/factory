@@ -20,3 +20,6 @@ export function withRepoOpen(params: URLSearchParams, fallback: readonly string[
   for (const name of list) next.append(OPEN_PARAM, name);
   return next;
 }
+
+/** The repository's card on /repos, opened, where its sandbox size and the rest of its settings are. */
+export const repoSettingsPath = (repo: string): string => `/repos?${new URLSearchParams([[OPEN_PARAM, repo]])}`;

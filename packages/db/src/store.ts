@@ -1,6 +1,7 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/store.ts@21ce196
 import type { JobId } from "@factory/core";
 import {
+  memoryLimitRaised,
   answerRecorded,
   attemptRetryRefused,
   attemptRetryRequested,
@@ -115,6 +116,7 @@ export const OWNERS: ReadonlyMap<string, string> = new Map([
   ...[prOpened, prFailed].map((spec) => [spec.type, "recordPrResult"] as const),
   [prPushing.type, "recordPrHead"],
   [checkpointPushed.type, "recordCheckpoint"],
+  [memoryLimitRaised.type, "recordMemoryLimitRaised"],
   ...[prRetryRequested, answerRecorded, controlRequested, revertRetryRequested, mergeApproved, attemptRetryRequested, driverChanged, attentionDismissed, commandRequested].map(
     (spec) => [spec.type, "recordIntent"] as const,
   ),

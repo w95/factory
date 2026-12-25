@@ -24,6 +24,7 @@ function card(n: number, stage: Stage, extra: Partial<BoardCard> = {}): BoardCar
     stageCause: null,
     stageEventId: `move:${n}`,
     dismissedItem: null,
+    memoryLimitNote: null,
     prDispatched: false,
     driver: null,
     attempt: 1,

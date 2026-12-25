@@ -1,6 +1,6 @@
 import type { InboxItem, InboxKind, JobActions } from "@factory/core";
 import { asksAboutSandbox, failedReasonOf } from "../jobs/job-status";
-import { CircleAlertIcon, GitPullRequestIcon, HandIcon, type LucideIcon, MessageCircleQuestionIcon, OctagonAlertIcon, PauseIcon, TriangleAlertIcon } from "lucide-react";
+import { CircleAlertIcon, GitPullRequestIcon, HandIcon, type LucideIcon, MemoryStickIcon, MessageCircleQuestionIcon, OctagonAlertIcon, PauseIcon, TriangleAlertIcon } from "lucide-react";
 
 export type Tone = "neutral" | "primary" | "info" | "warning" | "destructive";
 
@@ -13,6 +13,7 @@ export const KIND: Readonly<Record<InboxKind, { label: string; icon: LucideIcon;
   held_idle: { label: "Idle hold", icon: HandIcon, tone: "warning" },
   failed: { label: "Failed", icon: CircleAlertIcon, tone: "destructive" },
   stuck: { label: "Factory failing", icon: OctagonAlertIcon, tone: "destructive" },
+  memory_limit: { label: "Memory", icon: MemoryStickIcon, tone: "neutral" },
 };
 
 /** The kind's tone, except that a stop a person asked for is neutral: it is a decision, not an error. */
@@ -46,6 +47,8 @@ export function reasonOf(item: InboxItem): string {
       return failedReasonOf(item.card);
     case "stuck":
       return attention?.kind === "stuck" && attention.gaveUp ? "Gave up" : "Keeps failing";
+    case "memory_limit":
+      return "Builds want more memory";
   }
 }
 
@@ -67,6 +70,7 @@ export function shortcutsOf(item: InboxItem, can: Pick<JobActions, "dismiss" | "
     case "held_idle":
     case "idle":
     case "stuck":
+    case "memory_limit":
       return { N: dismiss };
     case "question":
       return {};

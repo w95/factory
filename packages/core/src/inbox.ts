@@ -4,10 +4,13 @@ import { mergeIdOf } from "./effects";
 import type { JobId } from "./ids";
 import { DRIVER_IDLE_MS } from "./takeover";
 
-export const INBOX_KINDS = ["question", "review", "failed", "revert_failed", "idle", "held_idle", "stuck"] as const;
+export const INBOX_KINDS = ["question", "review", "failed", "revert_failed", "idle", "held_idle", "stuck", "memory_limit"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 export const INBOX_FAILED_MAX_AGE_MS = 7 * 24 * 3_600_000;
-export const INBOX_RANK: Readonly<Record<InboxKind, number>> = { question: 0, revert_failed: 0, stuck: 0, review: 1, idle: 1, held_idle: 1, failed: 2 };
+export const INBOX_RANK: Readonly<Record<InboxKind, number>> = { question: 0, revert_failed: 0, stuck: 0, review: 1, idle: 1, held_idle: 1, failed: 2, memory_limit: 3 };
+/** Kinds that tell the owner something and ask nothing: they never hold a job back from archive or prune. */
+export const INBOX_NOTE_KINDS = ["memory_limit"] as const satisfies readonly InboxKind[];
+export const isInboxNote = (kind: InboxKind): boolean => (INBOX_NOTE_KINDS as readonly InboxKind[]).includes(kind);
 
 /** `<kind>:<job>#<attempt>:<instance>`. The instance is the fact that made the item, so an item that comes back after a dismiss has a new key. */
 export const ItemKey = z.string().min(1).max(1000).brand<"ItemKey">();
@@ -22,6 +25,7 @@ export const INBOX_ACTIONS: Readonly<Record<InboxKind, readonly InboxAction[]>> 
   idle: ["steer", "stop", "dismiss"],
   held_idle: ["hand_back", "dismiss"],
   stuck: ["dismiss"],
+  memory_limit: ["dismiss"],
 };
 
 export interface InboxItem {
@@ -33,9 +37,25 @@ export interface InboxItem {
 
 type ItemSource = Omit<BoardCard, "acts">;
 
-function subjectOf(card: ItemSource, now: Date): { kind: InboxKind; instance: string } | null {
+interface Subject {
+  kind: InboxKind;
+  instance: string;
+  since?: Date;
+}
+
+const isFresh = (at: Date, now: Date) => now.getTime() - at.getTime() <= INBOX_FAILED_MAX_AGE_MS;
+
+/** The lowest subject: a card shows its memory note only when nothing else about it waits on a person. */
+const subjectOf = (card: ItemSource, now: Date): Subject | null => askingSubjectOf(card, now) ?? memoryLimitSubjectOf(card, now);
+
+function memoryLimitSubjectOf(card: ItemSource, now: Date): Subject | null {
+  const note = card.memoryLimitNote;
+  return note && isFresh(note.at, now) ? { kind: "memory_limit", instance: note.turn, since: note.at } : null;
+}
+
+function askingSubjectOf(card: ItemSource, now: Date): Subject | null {
   if (card.attention?.kind === "stuck") return { kind: "stuck", instance: card.attention.since.toISOString() };
-  if (card.stage === "failed") return card.stageEventId === null || now.getTime() - card.stageAt.getTime() > INBOX_FAILED_MAX_AGE_MS ? null : { kind: "failed", instance: card.stageEventId };
+  if (card.stage === "failed") return card.stageEventId === null || !isFresh(card.stageAt, now) ? null : { kind: "failed", instance: card.stageEventId };
   const attention = card.attention;
   if (attention === null) return null;
   switch (attention.kind) {
@@ -66,11 +86,11 @@ function subjectOf(card: ItemSource, now: Date): { kind: InboxKind; instance: st
 }
 
 /** A key past ItemKey's cap makes no item, so one over-long fact costs its card the inbox, not the whole board read. */
-function itemOf(card: ItemSource, now: Date): { key: ItemKey; kind: InboxKind } | null {
+function itemOf(card: ItemSource, now: Date): { key: ItemKey; kind: InboxKind; since: Date } | null {
   const subject = subjectOf(card, now);
   if (!subject) return null;
   const key = ItemKey.safeParse(`${subject.kind}:${card.id}#${card.attempt}:${subject.instance}`).data;
-  return key === undefined || key === card.dismissedItem ? null : { key, kind: subject.kind };
+  return key === undefined || key === card.dismissedItem ? null : { key, kind: subject.kind, since: subject.since ?? card.stageAt };
 }
 
 export const itemKey = (kind: InboxKind, job: JobId, attempt: number, instance: string): ItemKey => ItemKey.parse(`${kind}:${job}#${attempt}:${instance}`);
@@ -89,7 +109,7 @@ export function dismissibleItemOf(card: ItemSource, now: Date): ItemKey | null {
 
 export function inboxItemOf(card: BoardCard, now: Date): InboxItem | null {
   const item = itemOf(card, now);
-  return item && { ...item, since: card.stageAt, card };
+  return item && { ...item, card };
 }
 
 export const inboxOf = (cards: readonly BoardCard[], now: Date): InboxItem[] =>
