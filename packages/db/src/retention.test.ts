@@ -21,7 +21,7 @@ import { resolveSlackMessage } from "./slack-messages";
 import { saveSourceConnection } from "./source-connections";
 import { isPruned, JobPruned, loadPrunedJob, pruneDeliveries, retainJob, retentionCandidates } from "./retention";
 import { retryFailedJob } from "./retry-fixture";
-import { jobs, jobWakes, llmCalls, llmClosedTurns, mcpCalls, prunedJobs, prunedTurns, slackMessages, type SourceConnectionState } from "./schema";
+import { jobAttachments, jobs, jobWakes, llmCalls, llmClosedTurns, mcpCalls, prunedJobs, prunedTurns, slackMessages, type SourceConnectionState } from "./schema";
 import { jobSpends, spendSummary, turnSpendUsd } from "./spend";
 import { insertEvents } from "./store";
 import { attemptStream, jobStream } from "./streams";
@@ -51,7 +51,7 @@ describeDb("retention on Postgres", () => {
     await database?.drop();
   });
 
-  const draftOf = (number: number, model = "claude-test"): JobDraft => ({ source: "github", externalId: `${repo}#${number}`, task: "Sort the list", repo, claimedBy: "test", model });
+  const draftOf = (number: number, model = "claude-test"): JobDraft => ({ source: "github", externalId: `${repo}#${number}`, task: "Sort the list", repo, claimedBy: "test", model, attachments: [{ name: "list.txt", mediaType: "text/plain", data: new TextEncoder().encode(`list ${number}`) }] });
   let issue = 100;
 
   async function failedJob({ model = "claude-test", turnEnds = true } = {}) {
@@ -108,6 +108,16 @@ describeDb("retention on Postgres", () => {
       { table: "members", differing: {} },
     ]);
   };
+
+  test("pruning a job deletes the files filed with it", async () => {
+    const c = await failedJob();
+    const stored = () => pg.db.select({ sha256: jobAttachments.sha256 }).from(jobAttachments).where(eq(jobAttachments.job, c.job));
+    expect(await retainJob(pg.db, c.job, later(8), policy)).toBe("archived");
+    expect(await stored(), "an archived job keeps its files").toHaveLength(1);
+    await expectReplayMatches();
+    expect(await retainJob(pg.db, c.job, later(99), policy)).toBe("pruned");
+    expect(await stored()).toEqual([]);
+  });
 
   test("a failed job is archived once the grace has passed, leaves the board, and a replay gives the same row", async () => {
     const c = await failedJob();
@@ -375,6 +385,6 @@ describeDb("retention on Postgres", () => {
     const { rows } = await pg.db.execute<{ table_name: string }>(sql`
       select distinct table_name from information_schema.columns
       where table_schema = 'public' and column_name ~ '^(job|turn)(_id)?$' and table_name not like 'pruned_%' order by table_name`);
-    expect(rows.map((r) => r.table_name), "a new job- or turn-keyed table needs a delete in pruneJob, then a place in this list").toEqual(["attempts", "events", "job_wakes", "llm_calls", "llm_closed_turns", "mcp_calls", "merges", "slack_messages", "turns"]);
+    expect(rows.map((r) => r.table_name), "a new job- or turn-keyed table needs a delete in pruneJob, then a place in this list").toEqual(["attempts", "events", "job_attachments", "job_wakes", "llm_calls", "llm_closed_turns", "mcp_calls", "merges", "slack_messages", "turns"]);
   });
 });

@@ -1,7 +1,9 @@
-import { nextTurnStep, openPrKey, type SandboxId, type TaskAttempt, TURN_DEADLINE_MS, type TurnId, type TurnOutcome, turnPrompt, type TurnProgress, type TurnStep } from "@factory/core";
+import { attachmentsNote, withAttachmentsNote, nextTurnStep, openPrKey, type SandboxId, type TaskAttempt, TURN_DEADLINE_MS, type TurnId, type TurnOutcome, turnPrompt, type TurnProgress, type TurnStep } from "@factory/core";
 import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadPrHandoff, loadRepoRecipe, loadTurnProgress, recordPrResult, recordTurnFact, repoSandboxPlan, stopRequested, turnCostUsd } from "@factory/db";
+import { TASK_MAX } from "@factory/events";
 import { driverHost, type TurnAuth, type TurnInputFields, turnInputIssue, type TurnMcp } from "@factory/driver/host";
 import { classify, type Failure } from "../failure";
+import { type PlacedAttachments, placeAttachments } from "./attachments";
 import type { OpenPrInput } from "../pr/open-pr";
 import { jobPolicy, recordSignIn, turnCredential, writeBackLogin } from "./connection";
 import type { TurnDeps } from "./deps";
@@ -87,10 +89,18 @@ async function mcpOf(deps: TurnDeps, turn: TurnId): Promise<TurnMcp | null> {
   return servers.length ? { base_url: deps.mcp.baseUrl, token: deps.mcp.tokenFor(turn), servers } : null;
 }
 
-const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth, mcp: TurnMcp | null): TurnInputFields => ({
+/** A turn that opens a session is told of the files: a resumed session already read them. */
+function promptOf(p: TurnProgress, attachments: PlacedAttachments): string {
+  const prompt = p.turn.baseRefresh ? `${p.turn.prompt}\n\norigin/main is at ${p.turn.baseRefresh.sha}.` : p.turn.prompt;
+  const opensSession = p.turn.kind === "start" || !p.turn.resume;
+  if (!opensSession || attachments.files.length === 0) return prompt;
+  return withAttachmentsNote(prompt, attachmentsNote(attachments.dir, attachments.files), TASK_MAX);
+}
+
+const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth, mcp: TurnMcp | null, attachments: PlacedAttachments): TurnInputFields => ({
   turn_id: p.turn.id,
   input_id: p.turn.id,
-  prompt: turnPrompt(p.turn.kind, p.turn.baseRefresh ? `${p.turn.prompt}\n\norigin/main is at ${p.turn.baseRefresh.sha}.` : p.turn.prompt),
+  prompt: turnPrompt(p.turn.kind, promptOf(p, attachments)),
   resume: p.turn.resume ? { session_id: p.turn.resume.sessionId } : null,
   cwd,
   model: p.turn.model,
@@ -168,7 +178,7 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
         deps.log("the job's harness was disconnected before its turn started", { turn: p.turn.id, harness: p.job.harness });
         return writeBackAndEnd(deps, p, "failed_not_connected");
       }
-      const input = inputOf(p, workspace.path, credential.auth, await mcpOf(deps, p.turn.id));
+      const input = inputOf(p, workspace.path, credential.auth, await mcpOf(deps, p.turn.id), await placeAttachments(deps, p.job.id, step.sandboxId));
       const issue = turnInputIssue(input);
       if (issue) {
         deps.log("the driver would refuse this turn's input", { turn: p.turn.id, issue });

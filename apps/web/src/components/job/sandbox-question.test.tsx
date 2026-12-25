@@ -52,7 +52,7 @@ const at = (event: FeedEvent["event"], stream: FeedEvent["stream"] = "attempt"):
 /** A job whose sandbox, reserved on `plan` (none before plans existed), stopped answering, so the factory asks the sandbox question. */
 function frozenView(plan: SandboxPlan | undefined) {
   return foldFeed(EMPTY_VIEW, [
-    at({ type: "job.claimed", payload: { key: "d-frozen", title: "Frozen", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job"),
+    at({ type: "job.claimed", payload: { key: "d-frozen", title: "Frozen", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null, attachments: [] } }, "job"),
     at({ type: "sandbox.reserved", payload: { name: "fx-frozen", ...(plan && { plan }) } }),
     at({ type: "turn.requested", payload: { turn_id: TURN, n: 1, kind: "start", prompt: "Frozen", model: null } }),
     at({ type: "turn.started", payload: { turn_id: TURN, run_id: "trn-1", sandbox_id: "sbx-1" as never, deadline: NOW.toISOString() } }),
@@ -166,7 +166,7 @@ for (const [place, show] of Object.entries(PLACES)) {
 
 describe("an agent's question", () => {
   test("keeps its options, its free-text answer and Send answer on the job page", () => {
-    const claimed = at({ type: "job.claimed", payload: { key: "d-agent", title: "Agent", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job");
+    const claimed = at({ type: "job.claimed", payload: { key: "d-agent", title: "Agent", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null, attachments: [] } }, "job");
     const requested = at({ type: "turn.requested", payload: { turn_id: TURN, n: 1, kind: "start", prompt: "Agent", model: null } });
     const asked = at({ type: "stage.reported", payload: { stage: "waiting", summary: "Asking.", question: { text: "Which file?", options: ["README", "CHANGELOG"] } } });
     const view = foldFeed(EMPTY_VIEW, [

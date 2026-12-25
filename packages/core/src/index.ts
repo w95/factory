@@ -1,5 +1,6 @@
 export * from "./actors";
 export * from "./assessment";
+export * from "./attachments";
 export * from "./snapshot-build";
 export * from "./board";
 export * from "./branch";
