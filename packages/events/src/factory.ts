@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/events/catalog.ts@21ce196
-import { AttachmentMetas, MCP_LIMITS, McpServerName, ActorId, ComputeRate, SandboxPlan, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnId, TurnKind, TurnOutcome, turnPrompt, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
+import { AttachmentMetas, MCP_LIMITS, McpServerName, ActorId, ComputeRate, SandboxPlan, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnEndReason, TurnId, TurnKind, TurnOutcome, turnPrompt, isSandboxQuestionId, SANDBOX_OPTION, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
 import { z } from "zod";
 import { defineEvent } from "./define";
 import { ID_MAX, MODEL_MAX, TEXT_MAX, TITLE_MAX } from "./limits";
@@ -133,11 +133,12 @@ export const turnStarted = defineEvent(
   z.strictObject({ turn_id: TurnId, run_id: runId, sandbox_id: SandboxId, deadline: z.iso.datetime({ offset: true }), credential: credential.optional() }),
 );
 
+/** `reason`: why the turn ended beyond its outcome, such as a sandbox that froze. Rows written before it existed have none. */
 export const turnEnded = defineEvent(
   "attempt",
   "turn.ended",
   1,
-  z.strictObject({ turn_id: TurnId, outcome: TurnOutcome, last_seq: count, cost_usd: z.number().nonnegative().nullable() }),
+  z.strictObject({ turn_id: TurnId, outcome: TurnOutcome, last_seq: count, cost_usd: z.number().nonnegative().nullable(), reason: TurnEndReason.optional() }),
 );
 
 export const prDispatched = defineEvent(
@@ -256,13 +257,15 @@ export const prPushing = defineEvent("attempt", "pr.pushing", 1, z.strictObject(
 
 export const prFailed = defineEvent("attempt", "pr.failed", 1, z.strictObject({ turn_id: TurnId, reason: StoredPrFailure, detail: z.string().max(TITLE_MAX) }));
 
+/** `sandbox_plan`: the size picked for "Upgrade and start over" on the sandbox question. Rows written before it existed have none. */
 export const answerRecorded = defineEvent(
   "job",
   "answer.recorded",
   1,
   z
-    .strictObject({ question_id: QuestionId, option: z.number().int().min(0).max(2).nullable(), text: z.string().max(ANSWER_TEXT_MAX), by: name, request_id: z.uuid() })
-    .refine((a) => a.option !== null || a.text.trim() !== "", "an answer needs an option or text"),
+    .strictObject({ question_id: QuestionId, option: z.number().int().min(0).max(2).nullable(), text: z.string().max(ANSWER_TEXT_MAX), by: name, request_id: z.uuid(), sandbox_plan: SandboxPlan.optional() })
+    .refine((a) => a.option !== null || a.text.trim() !== "", "an answer needs an option or text")
+    .refine((a) => a.sandbox_plan === undefined || (isSandboxQuestionId(a.question_id) && a.option === SANDBOX_OPTION.upgrade), "a sandbox size answers only the sandbox question's upgrade"),
 );
 
 export const prRetryRequested = defineEvent("job", "pr_retry.requested", 1, z.strictObject({ turn_id: TurnId, by: name, request_id: id }));

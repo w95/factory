@@ -1,4 +1,4 @@
-import { type ComputeUse, computeUsd, type CredentialSource, type FailureCause, formatRate, knownSpendUsd, type ModelSpend, type SpendLine, SCREENSHOT_LIMITS, type Stage, type ScreenshotRejection, totalTokens, type TurnMetering, type TurnOutcome, type TurnState, type TurnTokens } from "@factory/core";
+import { type Answer, answerText, type ComputeUse, computeUsd, type CredentialSource, type FailureCause, formatRate, knownSpendUsd, type ModelSpend, type Question, SANDBOX_OPTION, SANDBOX_QUESTION_OPTIONS, type SandboxQuestion, type SandboxUpgrade, sandboxDecisionOf, sandboxPlanLabel, type SpendLine, SCREENSHOT_LIMITS, type Stage, type ScreenshotRejection, totalTokens, type TurnEndReason, type TurnMetering, type TurnOutcome, type TurnState, type TurnTokens } from "@factory/core";
 
 const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -123,7 +123,11 @@ export const OUTCOME_TEXT: Record<TurnOutcome, string> = {
   interrupted: "interrupted",
 };
 
-export function outcomeText(outcome: TurnOutcome, repo: string | null): string {
+const REASON_TEXT: Readonly<Record<TurnEndReason, string>> = { frozen: "the sandbox stopped answering" };
+
+/** `reason` says more than the outcome where the turn's end recorded one, such as a sandbox that froze. */
+export function outcomeText(outcome: TurnOutcome, repo: string | null, reason?: TurnEndReason | null): string {
+  if (reason) return REASON_TEXT[reason];
   if (outcome === "failed_github_not_installed" && repo) return `GitHub App not installed on ${repo}`;
   return OUTCOME_TEXT[outcome];
 }
@@ -133,7 +137,7 @@ export const STATE_TEXT: Record<TurnState, string> = { pending: "Starting", runn
 /** The one line for an ended turn, in the job header, the activity row and the trace: "Turn 2 ended: interrupted". `reason` is `outcomeText`. */
 export const turnEndLine = (n: number, reason: string) => `Turn ${n} ended: ${reason}`;
 
-export const turnEndText = (n: number, outcome: TurnOutcome, repo: string | null) => turnEndLine(n, outcomeText(outcome, repo));
+export const turnEndText = (n: number, outcome: TurnOutcome, repo: string | null, reason?: TurnEndReason | null) => turnEndLine(n, outcomeText(outcome, repo, reason));
 
 /** A span of time: "<1s", "12s", "3m 12s", "2h 5m", "3d 4h". Every duration and running clock uses it. */
 export function formatDuration(ms: number): string {
@@ -230,6 +234,7 @@ export const FAILURE_TEXT: Readonly<Record<FailureCause, string>> = {
   report: "The agent could not do the task",
   watchdog: "Given up by an older factory",
   reclaim: "Given up by an older factory",
+  sandbox: "The sandbox stopped answering",
 };
 
 const mib = (bytes: number) => `${bytes / 2 ** 20} MiB`;
@@ -265,3 +270,27 @@ export function retryWaitOf({ stage, attempt, retrying, prDispatched }: RetryFac
   if (stage !== "failed" || !retrying) return null;
   return prDispatched ? "Waiting on GitHub" : `Starting attempt ${attempt + 1}`;
 }
+
+/** An answer to the sandbox question as the choice it made: "Upgrade to 4 CPU, 8 GB and start over" or "Keep stopped". Null: it decided nothing. */
+export function sandboxAnswerText(sandbox: SandboxQuestion, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string | null {
+  const decision = sandboxDecisionOf(sandbox, answer);
+  if (decision.kind === "upgrade") return `Upgrade to ${sandboxPlanLabel(decision.plan)} and start over`;
+  if (decision.kind === "keep_stopped") return SANDBOX_QUESTION_OPTIONS[SANDBOX_OPTION.keepStopped];
+  return null;
+}
+
+/** How every answer reads on the page: the sandbox question's choice when it made one, else the option and the text. */
+export const shownAnswerText = (question: Pick<Question, "options" | "sandbox">, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string =>
+  (question.sandbox && sandboxAnswerText(question.sandbox, answer)) || answerText(question, answer);
+
+/** What happens after an answer is recorded, said under the question until the job moves on. */
+export function afterAnswerText(question: Pick<Question, "sandbox">, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string {
+  if (!question.sandbox) return "Starting the answer turn.";
+  const decision = sandboxDecisionOf(question.sandbox, answer);
+  if (decision.kind === "upgrade") return "Starting a new attempt on the larger sandbox.";
+  if (decision.kind === "keep_stopped") return "The job stops.";
+  return "The factory reads the answer.";
+}
+
+/** How a new attempt that a sandbox upgrade opened says so where a retry names its cause. */
+export const upgradeText = ({ to }: SandboxUpgrade): string => `moved the job to a larger sandbox (${sandboxPlanLabel(to)})`;

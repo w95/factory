@@ -11,7 +11,20 @@ export interface TurnTimings {
   batchMs: number;
   /** How long the recipe's setup may run in the sandbox, from its first launch: a retried task does not restart it. */
   setupMs: number;
+  /** Absent: `FREEZE_PROBES`. */
+  probes?: FreezeProbes;
 }
+
+export interface FreezeProbes {
+  /** How long a probe of the sandbox (`true`) may take before it counts as unanswered. */
+  timeoutMs: number;
+  /** The least time between two probes of a sandbox that did not answer. */
+  intervalMs: number;
+  /** Unanswered probes in a row, with no line committed between them, that make a sandbox frozen. */
+  frozenAfter: number;
+}
+
+export const FREEZE_PROBES: FreezeProbes = { timeoutMs: 30_000, intervalMs: 60_000, frozenAfter: 3 };
 
 export const TURN_TIMINGS: TurnTimings = {
   segmentMs: 10 * 60_000,
@@ -19,6 +32,7 @@ export const TURN_TIMINGS: TurnTimings = {
   batchLines: 50,
   batchMs: 250,
   setupMs: 20 * 60_000,
+  probes: FREEZE_PROBES,
 };
 
 export type GitHubBlock = Extract<TurnOutcome, "failed_no_github_app" | "failed_github_not_installed">;

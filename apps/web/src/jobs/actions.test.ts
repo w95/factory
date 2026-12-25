@@ -2,7 +2,7 @@ import { actorOf, DEFAULT_SETTINGS, JobId, jobPath, MESSAGE_TEXT_MAX, principalO
 import { changeSettings, claimJob, createDatabase, jobAttachment, readStream, type Database, saveConnection, schema, sealingKeysFrom, seedRepo } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
-import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { composeReview, type Draft } from "../components/job/review/message";
@@ -25,7 +25,7 @@ mock.module("../services", () => ({
 
 const demo = RepoFullName.parse("ski043/marshal-factory-demo");
 
-const { controlJob, createJob } = await import("./actions");
+const { answerQuestion, controlJob, createJob } = await import("./actions");
 
 const jobForm = (harness: string, model = "", repo: string = demo) => {
   const form = new FormData();
@@ -185,5 +185,27 @@ describeDb("the job page's controlJob action", () => {
 
     const steers = (await readStream(database!.db, `job:${claimed.job}`)).filter((e) => e.type === "control.requested");
     expect(steers.map((e) => (e.payload as { text: string }).text)).toEqual([text]);
+  });
+});
+
+describe("the answerQuestion action's sandbox size", () => {
+  const SANDBOX_QUESTION = "q:turn_frozen:sandbox";
+  const answerForm = (fields: Record<string, string>) => {
+    const form = new FormData();
+    form.set("job", "dashboard:00000000-0000-4000-8000-0000000000f1");
+    form.set("requestId", randomUUID());
+    for (const [name, value] of Object.entries(fields)) form.set(name, value);
+    return form;
+  };
+  const refused = (fields: Record<string, string>) => answerQuestion({ kind: "idle" }, answerForm(fields));
+
+  test("refuses a size that is not a plan name, before it reaches the database", async () => {
+    expect(await refused({ question: SANDBOX_QUESTION, option: "0", sandboxPlan: "3c-6g" })).toEqual({ kind: "error", message: "Pick a sandbox size.", field: "sandboxPlan" });
+  });
+
+  test("refuses a size sent with Keep stopped or with an agent's question", async () => {
+    const message = "A sandbox size goes only with Upgrade and start over.";
+    expect(await refused({ question: SANDBOX_QUESTION, option: "1", sandboxPlan: "4c-8g" })).toEqual({ kind: "error", message, field: "sandboxPlan" });
+    expect(await refused({ question: "q:turn_frozen:3", option: "0", sandboxPlan: "4c-8g" })).toEqual({ kind: "error", message, field: "sandboxPlan" });
   });
 });

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { LocalSandboxApi } from "./local-sandbox";
+import { FREEZE_NEXT_FOLLOW_FILE, LocalSandboxApi } from "./local-sandbox";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -32,6 +32,26 @@ test("a sandbox created in a shared root is found, run in and terminated by a la
   await expect(third.get(id)).rejects.toMatchObject({ statusCode: 404 });
   third.dispose();
   expect(existsSync(root)).toBe(true);
+});
+
+test("an armed freeze takes the next follow exec's sandbox only, every process of a shared root sees it, and a terminate ends it", async () => {
+  const root = mkdtempSync(`${tmpdir()}/local-sandbox-shared-`);
+  roots.push(root);
+  const first = new LocalSandboxApi({}, { root });
+  const [{ id: following }, { id: other }] = await Promise.all([first.create({}), first.create({})]);
+  writeFileSync(`${root}/${FREEZE_NEXT_FOLLOW_FILE}`, "");
+  expect(await stdoutOf(first, following, "echo before")).toBe("before\n");
+  await expect(first.exec(following, "node driver.mjs 'follow' 't1'")).rejects.toMatchObject({ code: "ETIMEDOUT" });
+  expect(existsSync(`${root}/${FREEZE_NEXT_FOLLOW_FILE}`), "the arming is used once").toBe(false);
+  expect(await stdoutOf(first, other, "node -e 0; echo 'follow' ok")).toBe("follow ok\n");
+
+  const second = new LocalSandboxApi({}, { root });
+  await expect(second.exec(following, "true")).rejects.toMatchObject({ code: "ETIMEDOUT" });
+  await expect(second.upload(following, `${root}/x`, "x")).rejects.toMatchObject({ code: "ETIMEDOUT" });
+  await second.terminate(following);
+  await expect(first.exec(following, "true")).rejects.toMatchObject({ statusCode: 404 });
+  first.dispose();
+  second.dispose();
 });
 
 test("an instance sees a sandbox another live instance created after it started", async () => {

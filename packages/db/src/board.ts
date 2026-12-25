@@ -228,5 +228,5 @@ function boardRowOf(r: Raw): Omit<BoardRow, "spend"> {
 
 function questionOfRow(row: QuestionRow | null): BoardRow["question"] {
   const question = questionOf(row);
-  return question && { id: question.id, text: question.text, options: question.options };
+  return question && { id: question.id, text: question.text, options: question.options, ...(question.sandbox && { sandbox: question.sandbox }) };
 }

@@ -1,5 +1,5 @@
-import { actorOf, agentQuestionId, AttemptNumber, CommandId, controlIdOf, RepoFullName, SandboxId, factoryEventId, type JobId, jobId, reportMoveId, settleMoveId, type StageMove, TurnId } from "@factory/core";
-import { checksFinished, checksStarted, answerRecorded, attemptStarted, attentionDismissed, commandRequested, controlRequested, driverChanged, baseRefreshed, jobClaimed, jobStageChanged, prFailed, prOpened, reactorFailed, reactorRecovered, sandboxAttached, workspacePrepared } from "@factory/events";
+import { actorOf, agentQuestionId, AttemptNumber, CommandId, controlIdOf, RepoFullName, SandboxId, sandboxAskMoveId, sandboxQuestionId, factoryEventId, type JobId, jobId, reportMoveId, settleMoveId, type StageMove, TurnId } from "@factory/core";
+import { checksFinished, checksStarted, answerRecorded, attemptStarted, attentionDismissed, commandRequested, controlRequested, driverChanged, baseRefreshed, jobClaimed, jobStageChanged, prFailed, prOpened, reactorFailed, reactorRecovered, sandboxAttached, sandboxReserved, turnEnded, workspacePrepared } from "@factory/events";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
@@ -254,6 +254,40 @@ describeDb("jobs projection", () => {
       for (const row of rows) await moveJobStage(tx, id, { stage: row.event.type === "stage.reported" ? row.event.payload.stage : "triage", at: row.createdAt, eventId: reportMoveId(turn, row.seq) });
     });
     expect(await row(id)).toMatchObject({ stage: "waiting", question: { id: `q:${turn}:2`, source: "agent", text: "Which name?", options: ["a", "b"] } });
+  });
+
+  const claimed = async () => started(await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Build the site", repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }, NO_LIMIT));
+  const ended = (turn: TurnId, reason?: "frozen") => ({ type: turnEnded, source, payload: { turn_id: turn, outcome: "failed_sandbox", last_seq: 0, cost_usd: null, ...(reason && { reason }) } });
+
+  test("a frozen turn's end asks the sandbox question naming the size the attempt ran on, an upgrade answer opens the retry, and db:rebuild reproduces both", async () => {
+    const c = await claimed();
+    const id = c.job;
+    await pg.db.transaction((tx) => insertEvents(tx, attemptStream(id, AttemptNumber.parse(1)), [{ type: sandboxReserved, source, payload: { name: "fx-frozen", recipe_hash: null, plan: "2c-4g" } }, ended(c.turn, "frozen")]));
+    await moveStage(id, { stage: "waiting", at: new Date(Date.now() + 1_000), eventId: sandboxAskMoveId(c.turn) });
+    const asked = { id: sandboxQuestionId(c.turn), source: "factory", options: ["Upgrade and start over", "Keep stopped"], turn: c.turn, sandbox: { cause: "frozen", plan: "2c-4g" } };
+    expect(await row(id)).toMatchObject({ stage: "waiting", stageEventId: `sandbox:${c.turn}`, question: asked });
+    expect((await row(id))?.question?.text).toContain("It ran on 2 CPU, 4 GB.");
+    expect((await loadJobProgress(pg.db, id, NO_LIMIT)).question, "the reactor reads the sandbox back").toMatchObject({ id: asked.id, sandbox: { cause: "frozen", plan: "2c-4g" } });
+
+    const requestId = randomUUID();
+    await pg.db.transaction((tx) => insertEvents(tx, jobStream(id), [{ type: answerRecorded, source, payload: { question_id: asked.id, option: 0, text: " Skip the e2e suite. ", by: "user:u1", request_id: requestId, sandbox_plan: "4c-8g" } }]));
+    const retry = { requestId, from: 1, note: "Skip the e2e suite.", by: "user:u1", upgrade: { from: "2c-4g", to: "4c-8g" } } as const;
+    expect((await row(id))?.retry).toEqual(retry);
+    expect((await loadJobProgress(pg.db, id, NO_LIMIT)).retry, "the fold reads the same retry").toMatchObject(retry);
+
+    expect((await checkRebuild(pg.db)).tables.find((t) => t.table === "jobs")!.differing[id], "db:rebuild --check").toBeUndefined();
+    await pg.db.update(jobs).set({ question: null, retry: null }).where(eq(jobs.id, id));
+    await rebuild(pg.db);
+    expect(await row(id), "db:rebuild").toMatchObject({ question: asked, retry });
+  });
+
+  test("a sandbox failure without the frozen reason asks nothing, and an attempt reserved before plans asks with no plan", async () => {
+    const plain = await claimed();
+    await pg.db.transaction((tx) => insertEvents(tx, attemptStream(plain.job, AttemptNumber.parse(1)), [{ type: sandboxReserved, source, payload: { name: "fx-plain", plan: "2c-4g" } }, ended(plain.turn)]));
+    expect((await row(plain.job))?.question).toBeNull();
+    const old = await claimed();
+    await pg.db.transaction((tx) => insertEvents(tx, attemptStream(old.job, AttemptNumber.parse(1)), [{ type: sandboxReserved, source, payload: { name: "fx-old" } }, ended(old.turn, "frozen")]));
+    expect((await row(old.job))?.question).toMatchObject({ sandbox: { cause: "frozen", plan: null }, text: expect.stringContaining("Render's default size") });
   });
 
   const turnOf = (c: string) => TurnId.parse(`turn_${c.repeat(24)}`);

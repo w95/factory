@@ -1,4 +1,4 @@
-import { AS_FACTORY, AttemptNumber, can, type ExternalSource, externalIdOf, type HarnessChoice, type JobId, jobIdOf, noteEffectId, parseAnswer, parseOverrides, RepoFullName, routeRepo, type SourceRef } from "@factory/core";
+import { AS_FACTORY, AttemptNumber, can, type ExternalSource, externalIdOf, type HarnessChoice, type JobId, jobIdOf, noteEffectId, parseAnswer, parseOverrides, parseSandboxAnswer, RepoFullName, routeRepo, type SandboxDecision, type SandboxQuestion, sandboxRefusalText, SANDBOX_UNCLEAR_TEXT, type SourceRef } from "@factory/core";
 import { type Db, effectHasResult, type IntentState, isEnabledRepo, listRepos, questionOf, schema, submitIntent } from "@factory/db";
 import { eq } from "drizzle-orm";
 import { type SourceEvent, taskOf } from "./events";
@@ -27,7 +27,9 @@ export const refusalMarker = (reason: IngestRefusal, ref: SourceRef): string => 
  * the job failed. stale_filing: the thread's last filing on a failed job is the factory's own or predates the attempt's
  * end, so a late delivery of it retries nothing. retry_open: a retry of the failed job is already asked for. stale_attempt: the job left the attempt the
  * relabel read. still_filed: a stop event's thread is open and filed again. marking: the retry note that puts back the label
- * a retry needs has no result yet. stale_reply: the reply was written before the question was asked.
+ * a retry needs has no result yet. stale_reply: the reply was written before the question was asked. sandbox_refused and
+ * sandbox_unclear: a reply to the sandbox question that names no larger size, or picks neither option; the thread is told
+ * why, and the question stays open.
  */
 export type DropReason =
   | "withdrawn"
@@ -43,7 +45,9 @@ export type DropReason =
   | "not_permitted"
   | "no_open_question"
   | "stale_reply"
-  | "empty_reply";
+  | "empty_reply"
+  | "sandbox_refused"
+  | "sandbox_unclear";
 
 export type IngestOutcome =
   | { kind: "claimed"; job: JobId }
@@ -148,6 +152,12 @@ async function stop(deps: IngestDeps, link: SourceLink, event: Of<"stop">): Prom
   return { kind: "intent", job, state };
 }
 
+/** Why a reply cannot answer the sandbox question, in the words the thread gets back. Null for any reply it can take. */
+function sandboxReplyRefusal(sandbox: SandboxQuestion, decision: SandboxDecision): { why: "sandbox_refused" | "sandbox_unclear"; text: string } | null {
+  if (decision.kind === "refused") return { why: "sandbox_refused", text: sandboxRefusalText(decision.reason, sandbox.plan, decision.plan) };
+  return decision.kind === "unclear" ? { why: "sandbox_unclear", text: SANDBOX_UNCLEAR_TEXT } : null;
+}
+
 /** The reply answers the job's one open question. The first answer wins, from the dashboard or the thread. */
 async function answer(deps: IngestDeps, link: SourceLink, event: Of<"answer">): Promise<IngestOutcome> {
   const job = jobIdOf(event.ref);
@@ -157,8 +167,14 @@ async function answer(deps: IngestDeps, link: SourceLink, event: Of<"answer">): 
   if (Date.parse(event.at) <= question.askedAt.getTime()) return dropped("stale_reply");
   const actor = await link.verify(event.by, event.ref, "answer", RepoFullName.parse(row.repo));
   if (!actor) return dropped("not_permitted");
-  const { option, text } = parseAnswer(question, event.body);
+  const parsed = question.sandbox ? parseSandboxAnswer(question.sandbox, event.body) : { ...parseAnswer(question, event.body), decision: null };
+  const { option, text } = parsed;
   if (option === null && text === "") return dropped("empty_reply");
+  const refused = question.sandbox && parsed.decision ? sandboxReplyRefusal(question.sandbox, parsed.decision) : null;
+  if (refused) {
+    await link.post(event.ref, `sandbox-reply:${externalIdOf(event.ref)}:${event.replyId}`, refused.text);
+    return dropped(refused.why);
+  }
   const requestId = uuidOf("answer", externalIdOf(event.ref), event.replyId);
   const state = await submitIntent(deps.db, deps.tasks, actor, job, { kind: "answer", questionId: question.id, option, text, requestId });
   return { kind: "intent", job, state };

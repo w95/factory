@@ -1,6 +1,6 @@
 # Proposal: sandbox size, checkpoints and the upgrade question
 
-Status: slice 1 is built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
+Status: slices 1, 2 and 3 are built, the rest is a plan. When a slice is built, its rules move into [architecture.md](../architecture.md) and [turn-contract.md](../turn-contract.md). This file is deleted with the last slice.
 
 ## Why
 
@@ -62,11 +62,19 @@ Sandbox creation adds these to `env`, derived from the pinned plan. The limit is
 
 The factory skill in the sandbox gains one rule: do not raise a memory limit of any tool. If a build runs out of memory, say so in the report. Slice 5 adds `request_larger_sandbox` for that.
 
-### 3. Detecting a frozen sandbox
+### 3. Detecting a frozen sandbox (built)
 
 After a dropped follow segment, `runTurn` runs a probe: `true` with a 30 second timeout. Three failed probes in a row, one minute apart, with no new line committed in between, mean the sandbox is frozen. The turn ends with outcome `failed_sandbox` and a new field `reason: "frozen"`, and `runTurn` terminates the sandbox. That takes about 15 minutes instead of 3 hours.
 
+Built in slice 3, with three additions. [turn-contract.md](../turn-contract.md) §7 has the rules.
+
+- The follow step also probes once before it starts the driver, so a retried run on a sandbox that is already frozen concludes in three probes.
+- A sandbox that Render removed before the frozen end was written ends the turn as a plain `failed_sandbox`, and the job fails without a question.
+- A job in stage `pr` cannot wait for its sandbox, so a turn that freezes there also ends as a plain `failed_sandbox`.
+
 ### 4. The upgrade question
+
+Slice 3 built the platform trigger, "Upgrade and start over" and "Keep stopped". [architecture.md](../architecture.md) §5.3 and §5.6 have the rules.
 
 Two triggers open the same question:
 
@@ -125,8 +133,8 @@ If a turn's command line sets a memory limit above the factory's (for example `-
 Each slice is one pull request and is useful alone.
 
 1. Sandbox size and pricing by size. **Built.**
-2. Memory limits: the `env` values and the factory skill rule.
-3. Frozen detection, and the question with "upgrade and start over" and "keep stopped".
+2. Memory limits: the `env` values and the factory skill rule. **Built.**
+3. Frozen detection, and the question with "upgrade and start over" and "keep stopped". **Built.**
 4. Checkpoints to the `-wip` branch, linked worktrees included.
 5. "Upgrade and migrate the files", and the agent's `request_larger_sandbox` tool.
 6. The Inbox note when an agent raises a limit.

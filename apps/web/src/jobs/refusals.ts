@@ -1,4 +1,4 @@
-import { type ActionRefusal, MAX_ATTEMPTS, type No } from "@factory/core";
+import { type ActionRefusal, MAX_ATTEMPTS, type No, RENDER_DEFAULT_SANDBOX_PLAN, type SandboxPlan, sandboxPlanLabel } from "@factory/core";
 import type { IntentRefusal } from "@factory/db";
 import type { StoredEvent } from "@factory/events";
 
@@ -21,6 +21,22 @@ export const NO_TEXT: Readonly<Record<ActionRefusal, string>> = {
   turn_live: "A turn is running. Interrupt it first.",
   no_sandbox: "This attempt has no sandbox to run in. Its first turn attaches one, and a failed job's sandbox is released after 3 days.",
 };
+
+type SandboxAnswerRefusal = Extract<IntentRefusal, { refusal: "sandbox_not_larger" | "sandbox_largest" | "sandbox_unclear" }>;
+
+const ranOn = (plan: SandboxPlan | null) => sandboxPlanLabel(plan ?? RENDER_DEFAULT_SANDBOX_PLAN);
+
+/** Why the sandbox question refused an answer, in a plain sentence beside its form. */
+export function sandboxAnswerMessage(refusal: SandboxAnswerRefusal): string {
+  switch (refusal.refusal) {
+    case "sandbox_not_larger":
+      return `${refusal.picked ? sandboxPlanLabel(refusal.picked) : "That size"} is not larger than the ${ranOn(refusal.current)} the sandbox ran on. Pick a larger size.`;
+    case "sandbox_largest":
+      return `The sandbox already ran on the largest size, ${ranOn(refusal.current)}, so there is no larger one to start over on.`;
+    case "sandbox_unclear":
+      return "Pick Upgrade and start over or Keep stopped.";
+  }
+}
 
 const COMMAND_TEXT: Partial<Record<ActionRefusal, string>> = {
   not_held: "Take over to run commands.",

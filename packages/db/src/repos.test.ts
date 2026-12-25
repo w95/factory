@@ -11,7 +11,7 @@ import { migrate } from "./migrate";
 import { createDatabase, type Database } from "./pool";
 import { saveRepoSecret } from "./repo-secrets";
 import { sealingKeysFrom } from "./sealed";
-import { addRepo, disableRepos, isEnabledRepo, listRepoPolicies, listRepos, repoSandboxPlan, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
+import { addRepo, disableRepos, isEnabledRepo, listRepoPolicies, listRepos, repoSandboxPlan, seedRepo, setRepoEnabled, setRepoPolicy, setRepoSandboxPlan } from "./repos";
 import { changeSettings } from "./settings";
 import { events, repoSecrets, repos } from "./schema";
 import { repoStream } from "./streams";
@@ -55,6 +55,25 @@ describeDb("the repo registry on Postgres", () => {
   const OWNER = actorOf("owner1");
   const as = (repo: RepoFullName, requestId = randomUUID()) => ({ repo, by: OWNER, requestId });
   const typesOn = async (repo: RepoFullName) => (await pg.db.select({ type: events.type }).from(events).where(eq(events.stream, repoStream(repo))).orderBy(events.seq)).map((row) => row.type);
+
+  test("setRepoSandboxPlan raises only the repo's size, once per request, as the person who answered, written by the workflows", async () => {
+    const repo = RepoFullName.parse("acme/upgraded");
+    await seedRepo(pg.db, repo);
+    const first = randomUUID();
+    const facts = async () => pg.db.select({ source: events.source, payload: events.payload }).from(events).where(eq(events.stream, repoStream(repo))).orderBy(events.seq);
+    const plan = async () => (await pg.db.select({ plan: repos.sandboxPlan }).from(repos).where(eq(repos.fullName, repo)))[0]?.plan;
+    expect(await setRepoSandboxPlan(pg.db, repo, "4c-8g", { requestId: first, by: OWNER }), "a repo with no size of its own takes the picked one").toBe("changed");
+    expect(await setRepoSandboxPlan(pg.db, repo, "4c-8g", { requestId: first, by: OWNER }), "a repeated request writes nothing").toBe("repeated");
+    expect(await facts()).toEqual([{ source: "workflows", payload: { by: OWNER, request_id: first, changes: { sandbox_plan: { from: null, to: "4c-8g" } } } }]);
+    expect(await setRepoSandboxPlan(pg.db, repo, "2c-4g", { requestId: randomUUID(), by: OWNER }), "never lowers it").toBe("unchanged");
+    expect(await setRepoSandboxPlan(pg.db, repo, "4c-8g", { requestId: randomUUID(), by: OWNER }), "the same size is no change").toBe("unchanged");
+    expect(await plan()).toBe("4c-8g");
+    expect(await setRepoSandboxPlan(pg.db, repo, "8c-16g", { requestId: randomUUID(), by: OWNER })).toBe("changed");
+    expect(await plan()).toBe("8c-16g");
+    expect(await facts()).toHaveLength(2);
+    expect(await setRepoSandboxPlan(pg.db, RepoFullName.parse("acme/removed"), "8c-16g", { requestId: randomUUID(), by: OWNER })).toBe("not_registered");
+    await pg.db.delete(repos);
+  });
 
   test("addRepo registers a repo enabled with one repo.added, and adding it again enables it, keeps its autonomy and writes only the change", async () => {
     const repo = RepoFullName.parse("acme/added");

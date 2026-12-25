@@ -98,6 +98,23 @@ export const OUTCOMES = {
   interrupted: { state: "cancelled", failsJobWith: null },
 } as const satisfies { [O in TurnOutcome]: { state: "done" | "cancelled" | "failed"; failsJobWith: Extract<FactoryCause, "turn_failed" | "stop"> | null } };
 
+/** Why a turn ended, beyond its outcome. `frozen`: the sandbox stopped answering, which runTurn found by probing it. */
+export const TURN_END_REASONS = ["frozen"] as const;
+export const TurnEndReason = z.enum(TURN_END_REASONS);
+export type TurnEndReason = z.infer<typeof TurnEndReason>;
+
+/** A frozen sandbox is the size's fault more often than the agent's, so a person picks a larger one or keeps the job stopped. */
+export const asksSandboxQuestion = (outcome: TurnOutcome, reason: TurnEndReason | null | undefined): boolean => outcome === "failed_sandbox" && reason === "frozen";
+
+export type TurnEndMove = { stage: "failed"; cause: Extract<FactoryCause, "turn_failed" | "stop"> } | { stage: "waiting"; cause: Extract<FactoryCause, "sandbox"> };
+
+/** The stage move a turn's end makes, or null when the job carries on. Read this, not OUTCOMES[outcome].failsJobWith, wherever the reason is known. */
+export function turnEndMove(outcome: TurnOutcome, reason: TurnEndReason | null | undefined): TurnEndMove | null {
+  if (asksSandboxQuestion(outcome, reason)) return { stage: "waiting", cause: "sandbox" };
+  const cause = OUTCOMES[outcome].failsJobWith;
+  return cause && { stage: "failed", cause };
+}
+
 export function outcomeOf(finished: { stop: StopReason; stoppedBy: string | null }): TurnOutcome {
   switch (finished.stop) {
     case "end_turn":

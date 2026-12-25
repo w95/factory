@@ -1,4 +1,4 @@
-import { ActorId, RepoFullName, TurnId } from "@factory/core";
+import { ActorId, AttemptNumber, RepoFullName, sandboxAskMoveId, sandboxKeptStoppedMoveId, sandboxQuestionId, TurnId } from "@factory/core";
 import type { FeedEvent } from "@factory/db";
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -302,5 +302,43 @@ describe("the run replay", () => {
     const card = entries.findIndex((e) => e.item.kind === "attempt");
     expect(headings[card]).toBeNull();
     expect(headings[card + 1]).toBe("Starting");
+  });
+});
+
+describe("a sandbox that stopped answering in the activity log", () => {
+  const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;|&rsquo;/g, "'");
+  const frozen = (): FeedEvent[] => [
+    ...running(),
+    at({ type: "turn.ended", payload: { turn_id: TURN, outcome: "failed_sandbox", last_seq: 6, cost_usd: null, reason: "frozen" } }),
+    at({ type: "job.stage_changed", payload: { from: "implementing", to: "waiting", cause: "sandbox", move_id: sandboxAskMoveId(TURN), at: new Date(T0).toISOString() } }, "job"),
+  ];
+  const answered = (option: number): FeedEvent =>
+    at({ type: "answer.recorded", payload: { question_id: sandboxQuestionId(TURN), option, text: "", by: ME, request_id: crypto.randomUUID(), ...(option === 0 && { sandbox_plan: "4c-8g" as const }) } }, "job");
+
+  test("shows the turn end, the question and the answer as the choice it made", () => {
+    const asked = text(render(foldFeed(EMPTY_VIEW, frozen())));
+    expect(asked).toContain("Turn 1 ended: the sandbox stopped answering");
+    expect(asked).toContain("The factory asks whether to start over on a larger sandbox or keep the job stopped.");
+    const events = frozen();
+    expect(text(render(foldFeed(EMPTY_VIEW, [...events, answered(0)])))).toContain("octocat answered: Upgrade to 4 CPU, 8 GB and start over");
+    const again = frozen();
+    expect(text(render(foldFeed(EMPTY_VIEW, [...again, answered(1)])))).toContain("octocat answered: Keep stopped");
+  });
+
+  test("Keep stopped reads as the job kept stopped, and an upgrade's new attempt says it moved to a larger sandbox", () => {
+    const events = frozen();
+    const kept = foldFeed(EMPTY_VIEW, [...events, answered(1), at({ type: "job.stage_changed", payload: { from: "waiting", to: "failed", cause: "sandbox", move_id: sandboxKeptStoppedMoveId(sandboxQuestionId(TURN)), at: new Date(T0).toISOString() } }, "job")]);
+    expect(text(render(kept))).toContain("kept stopped after the sandbox stopped answering");
+    const again = frozen();
+    const upgraded = foldFeed(EMPTY_VIEW, [
+      ...again,
+      answered(0),
+      at({ type: "attempt.started", payload: { retry: {
+        of: AttemptNumber.parse(1), by: ME, request_id: crypto.randomUUID(), note: null,
+        failure: { cause: "sandbox", outcome: "failed_sandbox", at: new Date(T0).toISOString() },
+        pr: null, spendUsd: 0, keepSandboxUntil: new Date(T0).toISOString(), upgrade: { from: "2c-4g", to: "4c-8g" },
+      } } }),
+    ]);
+    expect(text(render(upgraded))).toContain("octocat moved the job to a larger sandbox (4 CPU, 8 GB), after attempt 1 ended: the sandbox stopped answering. The repository keeps that size for its later jobs.");
   });
 });

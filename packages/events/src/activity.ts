@@ -1,4 +1,4 @@
-import { type AttemptNumber, attemptOfMergeId, describeRepoPolicyChanges, describeSettingsChanges, sanitizeDisplay } from "@factory/core";
+import { type AttemptNumber, attemptOfMergeId, describeRepoPolicyChanges, describeSettingsChanges, sandboxPlanLabel, sanitizeDisplay } from "@factory/core";
 import { attemptOf, FACTORY_CONTROL_REASONS } from "./factory";
 import { clip } from "./limits";
 import type { StoredEvent } from "./registry";
@@ -63,9 +63,15 @@ const CONTROL_ACTION = { steer: "steered", interrupt: "interrupted", stop: "stop
 const PROVIDER_LABEL = { linear: "Linear", slack: "Slack" } as const satisfies Record<PayloadOf<"identity.linked">["provider"], string>;
 const DRIVER_ACTION = { take_over: "took_over", hand_back: "handed_back", force: "forced_hand_back" } as const satisfies Record<PayloadOf<"driver.changed">["how"], ActivityAction>;
 
+/** An upgrade on the sandbox question names the size it picked, since its option number alone says nothing. */
+const answerDetail = (p: PayloadOf<"answer.recorded">) => {
+  const picked = p.sandbox_plan ? `Upgrade to ${sandboxPlanLabel(p.sandbox_plan)}` : null;
+  return [picked, p.text.trim()].filter(Boolean).join(": ") || `Option ${(p.option ?? 0) + 1}`;
+};
+
 export const ACTIVITY = {
   "job.claimed": (p, source) => ({ actor: source, action: "filed", attempt: ONE, detail: p.title }),
-  "answer.recorded": (p) => ({ actor: p.by, action: "answered", attempt: null, detail: p.text.trim() || `Option ${(p.option ?? 0) + 1}` }),
+  "answer.recorded": (p) => ({ actor: p.by, action: "answered", attempt: null, detail: answerDetail(p) }),
   "control.requested": (p) => (FACTORY_CONTROL_REASONS.includes(p.reason) ? null : { actor: p.by, action: CONTROL_ACTION[p.kind], attempt: attemptOf(p.attempt), detail: p.text ?? "" }),
   "merge.approved": (p) => ({ actor: p.by, action: "approved_merge", attempt: p.attempt, detail: `at ${p.head_sha.slice(0, 7)}` }),
   "pr_retry.requested": (p) => ({ actor: p.by, action: "retried_pr", attempt: null, detail: "" }),

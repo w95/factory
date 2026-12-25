@@ -1,4 +1,4 @@
-import { type ActorId, type JobId, type RepoFullName, RepoPolicy, repoPolicyChanges, type SandboxPlan, sandboxPlanFor } from "@factory/core";
+import { type ActorId, isLargerSandboxPlan, type JobId, type RepoFullName, RepoPolicy, repoPolicyChanges, type SandboxPlan, sandboxPlanFor } from "@factory/core";
 import { type EventSpec, repoAdded, repoEnabledChanged, repoPolicyChanged } from "@factory/events";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -57,10 +57,10 @@ export async function isEnabledRepo(db: Queryable, name: RepoFullName): Promise<
 /** Whether a fact under this key is already in the log: a repeated request writes nothing again. */
 export const wasRecorded = async (tx: Tx, key: string) => (await tx.select({ key: events.idempotencyKey }).from(events).where(eq(events.idempotencyKey, key))).length > 0;
 
-/** Appends one fact a person caused to the repo's stream, right after the stream's head. */
-export async function recordRepoFact<S extends z.ZodType>(tx: Tx, repo: RepoFullName, type: EventSpec<string, S, "repo">, payload: z.input<S>, key: string): Promise<void> {
+/** Appends one fact a person caused to the repo's stream, right after the stream's head. `source` is the service that wrote it. */
+export async function recordRepoFact<S extends z.ZodType>(tx: Tx, repo: RepoFullName, type: EventSpec<string, S, "repo">, payload: z.input<S>, key: string, source = "web"): Promise<void> {
   const stream = repoStream(repo);
-  await insertEvents(tx, stream, [{ type, source: "web", payload, idempotencyKey: key }], { expectedVersion: await streamHead(tx, stream) });
+  await insertEvents(tx, stream, [{ type, source, payload, idempotencyKey: key }], { expectedVersion: await streamHead(tx, stream) });
 }
 
 /** `basedOn` is the policy revision the form loaded. Without it the save applies over whatever is current. */
@@ -88,6 +88,28 @@ export async function setRepoPolicy(db: Db, input: RepoPolicyChange): Promise<Re
       await recordRepoFact(tx, input.repo, repoPolicyChanged, { by: input.by, request_id: input.requestId, changes }, key);
       await tx.update(repos).set(next).where(eq(repos.fullName, input.repo));
       return { kind: "changed", policy: next, revision: await head() };
+    }),
+  );
+}
+
+export type RepoSandboxPlanResult = "changed" | "unchanged" | "repeated" | "not_registered";
+
+/**
+ * Saves the size a person picked on the sandbox question as the repo's own, for its later jobs too. It only ever raises the
+ * size: a repo whose own size is already that large or larger keeps it. The reactor writes it, attributed to the person who
+ * answered, under a key from the answer's request id.
+ */
+export async function setRepoSandboxPlan(db: Db, repo: RepoFullName, plan: SandboxPlan, { requestId, by }: { requestId: string; by: ActorId }): Promise<RepoSandboxPlanResult> {
+  const key = `repo.policy_changed:${repo}:${requestId}`;
+  return withRetries(() =>
+    db.transaction(async (tx): Promise<RepoSandboxPlanResult> => {
+      const [current] = await tx.select({ sandboxPlan: repos.sandboxPlan }).from(repos).where(eq(repos.fullName, repo)).for("update");
+      if (!current) return "not_registered";
+      if (await wasRecorded(tx, key)) return "repeated";
+      if (current.sandboxPlan !== null && !isLargerSandboxPlan(current.sandboxPlan, plan)) return "unchanged";
+      await recordRepoFact(tx, repo, repoPolicyChanged, { by, request_id: requestId, changes: { sandbox_plan: { from: current.sandboxPlan, to: plan } } }, key, "workflows");
+      await tx.update(repos).set({ sandboxPlan: plan }).where(eq(repos.fullName, repo));
+      return "changed";
     }),
   );
 }

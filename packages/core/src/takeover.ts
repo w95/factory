@@ -56,6 +56,7 @@ export const FACT_ORIGIN = {
   merge_decided: "world",
   watch_ended: "world",
   checks_lost: "world",
+  kept_stopped: "human",
 } as const satisfies Record<ReactorFact["kind"], Origin>;
 
 const causeClass = (cause: TurnCause): CauseClass => (cause.kind === "changes" ? `changes:${cause.from}` : cause.kind);
@@ -77,6 +78,7 @@ export function originOf(step: JobStep): Origin {
     case "deliver_control":
     case "dispatch_command":
     case "end_lost_command":
+    case "set_repo_plan":
       return "human";
     case "dispatch_turn":
     case "check_run":

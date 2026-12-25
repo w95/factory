@@ -128,7 +128,7 @@ export const OWNERS: ReadonlyMap<string, string> = new Map([
   [memberRemoved.type, "removeMember"],
   [settingsChanged.type, "changeSettings"],
   [keyBackupConfirmed.type, "confirmKeyBackup"],
-  [repoPolicyChanged.type, "setRepoPolicy"],
+  [repoPolicyChanged.type, "setRepoPolicy and setRepoSandboxPlan"],
   [repoAdded.type, "addRepo"],
   [repoEnabledChanged.type, "setRepoEnabled"],
   [repoSecretSaved.type, "saveRepoSecret"],

@@ -85,6 +85,7 @@ for name in RENDER RENDER_EXTERNAL_URL $(sed -n 's/^\([A-Z_]*\)=.*/\1/p' "$REPO_
   grep -q "^$name=" "$RUN_DIR/env" || echo "$name=" >>"$RUN_DIR/env"
 done
 [ -z "${FACTORY_LOCAL_FIXTURE:-}" ] || echo "FACTORY_LOCAL_FIXTURE=$FACTORY_LOCAL_FIXTURE" >>"$RUN_DIR/env"
+[ -z "${FACTORY_LOCAL_PROBE_INTERVAL_MS:-}" ] || echo "FACTORY_LOCAL_PROBE_INTERVAL_MS=$FACTORY_LOCAL_PROBE_INTERVAL_MS" >>"$RUN_DIR/env"
 require_run
 
 echo "verify: run $RUN_ID in $RUN_DIR"

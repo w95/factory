@@ -51,6 +51,7 @@ Options, as environment variables:
 - `VERIFY_SKIP_WEB_BUILD=1` reuses the last `next build`. Use it only when nothing under `apps/web` or a package it imports changed.
 - `FACTORY_LOCAL_AGENT_DELAY_MS` sets the replay delay per recorded frame (default 400). Raise it to keep a turn running long enough to act mid-turn.
 - `FACTORY_LOCAL_FIXTURE` replays another recorded session from `packages/testing/fixtures/acp/`.
+- `FACTORY_LOCAL_PROBE_INTERVAL_MS` sets the wait between two probes of a sandbox that stopped answering (default 60000). Set 2000 to see a freeze end its turn in seconds. To freeze a sandbox, create the empty file `.verify/current/sandbox/freeze-next-follow`: the next follow of any turn claims it and that one sandbox stops answering.
 
 The run's settings live in `.verify/current/env`: `VERIFY_BASE_URL`, `DATABASE_URL`, the ports and the git commit it was built from.
 
@@ -79,6 +80,7 @@ bun .claude/skills/verify/checks/repositories.ts  # fake GitHub → add → disa
 bun .claude/skills/verify/checks/onboarding.ts    # fake GitHub with no recipe → add → onboarding job writing → Refresh files no second job → Stop → failed → job page Retry job → attempt 2 → writing
 bun .claude/skills/verify/checks/recipe.ts        # fake GitHub with a recipe → add → recipe ok → broken edit → Refresh recipe → invalid, last good kept → push webhook → new recipe
 bun .claude/skills/verify/checks/recipe-setup.ts  # recipe repos → job runs setup before turn 1 (marker in the sandbox) → failing setup fails the job with step and log → Inbox → rebuild-check
+bun .claude/skills/verify/checks/sandbox-question.ts  # needs FACTORY_LOCAL_PROBE_INTERVAL_MS=2000 FACTORY_LOCAL_AGENT_DELAY_MS=3000: frozen sandbox → turn ends failed_sandbox, frozen → sandbox question with the size picker on the job page and in the Inbox → Upgrade: answer names the size, repo keeps it, attempt 2 reserves it → Keep stopped: job fails, no new attempt → rebuild-check
 bun .claude/skills/verify/checks/recipe-checks.ts # recipe with checks + secret → turn ends → runChecks at the scratch head gets no secret, the failed check names it → Also available to recipe checks → second job's checks get it → Recipe checks panel, timeline row and board line, the printed value [redacted] → chk sandbox gone → rebuild-check
 bun .claude/skills/verify/checks/secrets.ts       # save a secret on /repos (Set, never the value) → setup gets it → printed value is [redacted] → missing required secret fails setup → no table holds the value → recipe checks start off, turning them on warns first → delete → save, checks and delete facts name the secret, no event holds the value, /activity rows
 bun .claude/skills/verify/checks/warm-snapshot.ts # recipe read records warm_files → none → seeded ready, building, failed, stale-base rows → Rebuild starts buildWarmSnapshot, which refuses locally
