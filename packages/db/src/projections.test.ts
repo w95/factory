@@ -88,6 +88,7 @@ describeDb("jobs projection", () => {
       model: null,
       harnessFrom: null,
       mcpServers: null,
+      attachments: [],
       archivedAt: null,
       claimTx: claimed.tx,
       turnActivityAt: null,
@@ -419,7 +420,7 @@ describeDb("jobs projection", () => {
 
     const old = newJob();
     await pg.db.transaction((tx) => claim(tx, old, "FAC-OLD"));
-    await pg.db.execute(sql`update events set payload = payload - 'harness' - 'model' - 'harness_from' - 'mcp_servers' where stream = ${jobStream(old)} and type = 'job.claimed'`);
+    await pg.db.execute(sql`update events set payload = payload - 'harness' - 'model' - 'harness_from' - 'mcp_servers' - 'attachments' where stream = ${jobStream(old)} and type = 'job.claimed'`);
     const [stored] = await pg.db.select({ payload: events.payload }).from(events).where(and(eq(events.stream, jobStream(old)), eq(events.type, "job.claimed")));
     expect(stored!.payload, "the claim is stored as one written before P4-5").toEqual({ key: "FAC-OLD", title: "Sort the list", repo: "acme/web" });
 

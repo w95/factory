@@ -21,7 +21,7 @@ const at = (event: FeedEvent["event"], stream: FeedEvent["stream"] = "attempt"):
 };
 
 const running = (): FeedEvent[] => [
-  at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job"),
+  at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null, attachments: [] } }, "job"),
   at({ type: "turn.requested", payload: { turn_id: TURN, n: 1, kind: "start", prompt: "Create hello.txt", model: null } }),
   at({ type: "turn.started", payload: { turn_id: TURN, run_id: "trn-1", sandbox_id: "sbx-1" as never, deadline: new Date(T0).toISOString() } }),
   at({ type: "stage.reported", payload: { stage: "implementing", summary: "Writing hello.txt." } }),
@@ -268,7 +268,7 @@ describe("the run replay", () => {
   });
 
   test("the harness line names the model as the list does, and the source moves to its hover title", () => {
-    const view = foldFeed(EMPTY_VIEW, [at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: "picked", mcp_servers: null } }, "job")]);
+    const view = foldFeed(EMPTY_VIEW, [at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: "picked", mcp_servers: null, attachments: [] } }, "job")]);
     const head = header(view);
     expect(text(head)).toContain("Claude Code · Default");
     expect(text(head)).not.toContain("picked when filed");

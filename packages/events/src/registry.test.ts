@@ -101,6 +101,15 @@ describe("the attempt rule", () => {
     expect(() => factory.jobClaimed.payload.parse({ ...claim, mcp_servers: ["Not A Name"] })).toThrow();
   });
 
+  test("a job.claimed stored before attachments parses with none, and one with files keeps them", () => {
+    const claim = { key: "d-abc", title: "Fix the footer", repo: "acme/web" };
+    const file = { name: "mock.png", media_type: "image/png", bytes: 1_024, sha256: "a".repeat(64) };
+    expect(factory.jobClaimed.payload.parse(claim).attachments).toEqual([]);
+    expect(factory.jobClaimed.payload.parse({ ...claim, attachments: [file] }).attachments).toEqual([file] as never);
+    expect(() => factory.jobClaimed.payload.parse({ ...claim, attachments: [{ ...file, name: "../mock.png" }] })).toThrow();
+    expect(() => factory.jobClaimed.payload.parse({ ...claim, attachments: [file, file] })).toThrow();
+  });
+
   test("a writer stamps no attempt on attempt 1, so its rows parse on a build older than the attempt rule", () => {
     expect(factory.attemptIfLater(1 as never)).toBeUndefined();
     expect(factory.attemptIfLater(2 as never)).toBe(2 as never);
