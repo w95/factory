@@ -1,5 +1,5 @@
-import { actorOf, DEFAULT_SETTINGS, jobPath, MESSAGE_TEXT_MAX, principalOf, RepoFullName, type RunStatus, type TaskStarter } from "@factory/core";
-import { changeSettings, claimJob, createDatabase, readStream, type Database, saveConnection, schema, sealingKeysFrom, seedRepo } from "@factory/db";
+import { actorOf, DEFAULT_SETTINGS, JobId, jobPath, MESSAGE_TEXT_MAX, principalOf, RepoFullName, type RunStatus, type TaskStarter } from "@factory/core";
+import { changeSettings, claimJob, createDatabase, jobAttachment, readStream, type Database, saveConnection, schema, sealingKeysFrom, seedRepo } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
@@ -80,6 +80,31 @@ describeDb("the New job form's createJob action", () => {
     expect(await picks((form) => (form.set("mcpPick", "1"), form.append("mcp", "linear"), form.append("mcp", "docs")))).toEqual(["docs", "linear"] as never);
     expect(await picks((form) => form.set("mcpPick", "1"))).toEqual([]);
     expect(await picks((form) => (form.set("mcpPick", "1"), form.append("mcp", "Not A Name")))).toMatchObject({ error: expect.any(String) });
+  });
+
+  test("createJob stores the attached files under names and types read from their bytes, and refuses a file no agent can read", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+    const form = jobForm("claude");
+    form.append("attachments", new File([png], "Home page mock.jpeg", { type: "image/jpeg" }));
+    form.append("attachments", new File(["# Spec\n"], "spec.md", { type: "text/markdown" }));
+    form.append("attachments", new File([], ""));
+    expect(await outcomeOf(createJob({ error: null }, form))).toMatchObject({ redirect: expect.stringMatching(/^\/jobs\//) });
+    const [row] = await database!.db.select({ id: schema.jobs.id, attachments: schema.jobs.attachments }).from(schema.jobs);
+    expect(row?.attachments.map((file) => [file.name, file.media_type, file.bytes])).toEqual([
+      ["Home-page-mock.jpeg.png", "image/png", 10],
+      ["spec.md", "text/plain", 7],
+    ]);
+    expect((await jobAttachment(database!.db, JobId.parse(row!.id), row!.attachments[0]!.sha256))?.data).toEqual(png);
+
+    const refused = async (...files: File[]) => {
+      const bad = jobForm("claude");
+      for (const file of files) bad.append("attachments", file);
+      return outcomeOf(createJob({ error: null }, bad));
+    };
+    expect(await refused(new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0])], "brief.docx"))).toEqual({ state: { error: "brief.docx is not a file an agent can read. Attach PNG, JPEG, GIF and WebP images, PDFs and plain text files." } });
+    expect(await refused(new File([new Uint8Array(4 * 1024 * 1024 + 1)], "big.png"))).toEqual({ state: { error: "big.png is larger than 4.0 MB." } });
+    expect(await refused(...Array.from({ length: 6 }, (_, i) => new File(["x"], `${i}.txt`)))).toEqual({ state: { error: "Attach 5 files or fewer." } });
+    expect(await database!.db.select({ id: schema.jobs.id }).from(schema.jobs), "a refused form claims no job").toHaveLength(1);
   });
 
   test("createJob refuses a repository that is not registered, one that is disabled, and a form without one", async () => {

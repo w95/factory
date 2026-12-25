@@ -19,7 +19,8 @@ export function contentSecurityPolicy(nonce: string, dev: boolean): string {
 
 export const SCREENSHOT_POLICY = "default-src 'none'; sandbox";
 
-const SCREENSHOT_PATH = /^\/api\/jobs\/[^/]+\/screenshots\/[^/]+$/;
+/** A screenshot comes from a sandbox and an attachment from a person's disk, so neither may run or load anything. */
+const STORED_FILE_PATH = /^\/api\/jobs\/[^/]+\/(screenshots|attachments)\/[^/]+$/;
 
-/** The proxy's header replaces the route's, so the proxy picks the screenshot route's stricter policy too. */
-export const responsePolicy = (pathname: string, pagePolicy: string) => (SCREENSHOT_PATH.test(pathname) ? SCREENSHOT_POLICY : pagePolicy);
+/** The proxy's header replaces the route's, so the proxy picks the stored file routes' stricter policy too. */
+export const responsePolicy = (pathname: string, pagePolicy: string) => (STORED_FILE_PATH.test(pathname) ? SCREENSHOT_POLICY : pagePolicy);

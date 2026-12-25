@@ -1,5 +1,5 @@
 {
-  "id": "d324428e-f3fc-4006-8dd2-69b3f3d502e0",
+  "id": "c823bd9f-40d1-431f-94cf-7f98a55dfb42",
   "prevId": "46404b59-a6d3-4cff-9255-eefaeaaa12a6",
   "version": "7",
   "dialect": "postgresql",
@@ -943,6 +943,52 @@
       },
       "isRLSEnabled": false
     },
+    "public.job_attachments": {
+      "name": "job_attachments",
+      "schema": "",
+      "columns": {
+        "job": {
+          "name": "job",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "data": {
+          "name": "data",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "job_attachments_job_sha256_pk": {
+          "name": "job_attachments_job_sha256_pk",
+          "columns": [
+            "job",
+            "sha256"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.job_wakes": {
       "name": "job_wakes",
       "schema": "",
@@ -1195,6 +1241,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "attachments": {
+          "name": "attachments",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "claimed_at": {
           "name": "claimed_at",
@@ -2472,12 +2525,6 @@
           "notNull": true,
           "default": false
         },
-        "sandbox_plan": {
-          "name": "sandbox_plan",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2507,10 +2554,6 @@
         "repos_default_model": {
           "name": "repos_default_model",
           "value": "\"repos\".\"default_model\" is null or \"repos\".\"default_harness\" is not null"
-        },
-        "repos_sandbox_plan": {
-          "name": "repos_sandbox_plan",
-          "value": "\"repos\".\"sandbox_plan\" in ('1c-2g', '2c-4g', '4c-8g', '8c-16g', '16c-32g', '32c-64g', '32c-128g')"
         }
       },
       "isRLSEnabled": false
@@ -2689,13 +2732,6 @@
           "notNull": true,
           "default": 0.158
         },
-        "sandbox_plan": {
-          "name": "sandbox_plan",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'2c-4g'"
-        },
         "updated_by": {
           "name": "updated_by",
           "type": "text",
@@ -2731,10 +2767,6 @@
         "settings_compute_rate": {
           "name": "settings_compute_rate",
           "value": "\"settings\".\"compute_usd_per_hour\" >= 0"
-        },
-        "settings_sandbox_plan": {
-          "name": "settings_sandbox_plan",
-          "value": "\"settings\".\"sandbox_plan\" in ('1c-2g', '2c-4g', '4c-8g', '8c-16g', '16c-32g', '32c-64g', '32c-128g')"
         }
       },
       "isRLSEnabled": false

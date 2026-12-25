@@ -90,7 +90,7 @@ export const ATTEMPT_RESET = {
   driverActiveAt: null,
 } as const satisfies Partial<typeof jobs.$inferInsert>;
 
-export const JOB_WIDE = ["id", "source", "key", "title", "repo", "stage", "stageAt", "stageEventId", "attempt", "task", "harness", "model", "harnessFrom", "mcpServers", "claimedAt", "archivedAt", "claimTx", "turnActivityAt", "factsVersion"] as const satisfies readonly (keyof typeof jobs.$inferInsert)[];
+export const JOB_WIDE = ["id", "source", "key", "title", "repo", "stage", "stageAt", "stageEventId", "attempt", "task", "harness", "model", "harnessFrom", "mcpServers", "attachments", "claimedAt", "archivedAt", "claimTx", "turnActivityAt", "factsVersion"] as const satisfies readonly (keyof typeof jobs.$inferInsert)[];
 
 export const ofCurrentAttempt = (job: JobId, attempt: AttemptNumber) => and(eq(jobs.id, job), eq(jobs.attempt, attempt));
 
@@ -111,9 +111,9 @@ const jobsProjection: Projection = {
     };
     switch (event.type) {
       case jobClaimed.type: {
-        const { key, title, repo, task, harness, model, harness_from, mcp_servers } = jobClaimed.payload.parse(event.payload);
+        const { key, title, repo, task, harness, model, harness_from, mcp_servers, attachments } = jobClaimed.payload.parse(event.payload);
         const id = JobId.parse(event.job);
-        await tx.insert(jobs).values({ id, source: sourceOf(id), key, title, repo, stage: "queued", stageAt: event.createdAt, stageEventId: null, attempt: 0, task: task ?? null, harness, model, harnessFrom: harness_from, mcpServers: mcp_servers, claimedAt: event.createdAt });
+        await tx.insert(jobs).values({ id, source: sourceOf(id), key, title, repo, stage: "queued", stageAt: event.createdAt, stageEventId: null, attempt: 0, task: task ?? null, harness, model, harnessFrom: harness_from, mcpServers: mcp_servers, attachments, claimedAt: event.createdAt });
         return;
       }
       case jobStageChanged.type: {

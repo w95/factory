@@ -7,7 +7,7 @@ import { baseProvision, type SandboxApi, SandboxClient } from "@factory/sandbox"
 import { describeDb, FAKE_ACP_AGENT, freshDatabase, GitHttpRepo, LocalSandboxApi, NO_LIMIT, started, type Started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { asc, eq, sql } from "drizzle-orm";
 import { auditTurn } from "../ops/audit";
@@ -15,6 +15,7 @@ import { smokeFollowUp } from "../ops/follow-up";
 import { CRASH_POINTS, type CrashHook, type CrashPoint, noCrash } from "./crash";
 import type { TurnDeps, TurnTimings } from "./deps";
 import { jobPolicy, turnCredential } from "./connection";
+import { placeAttachments } from "./attachments";
 import { runTurn, type TurnResult } from "./run-turn";
 import { connectionStore } from "../services";
 import { seedReadyBaseSnapshot } from "../dev/seed-base-snapshot";
@@ -169,6 +170,56 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
       const result = await runTurn(s.deps, s.claimed.turn, run("trn-clean"));
       return { s, created: api.created.length - before, result };
     })).then(async (run) => ({ ...run, shape: await eventsWithoutMessageParts(run.s.claimed) }));
+
+  test(
+    "a job's files are placed in the sandbox where only root writes, the start prompt lists them, and a file that went missing is placed again",
+    async () => {
+      const mock = { name: "mock.png", mediaType: "image/png", data: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]) } as const;
+      const spec = { name: "spec.md", mediaType: "text/plain", data: new TextEncoder().encode("# Spec\nThe header is blue.\n") } as const;
+      const s = await scenario({}, { claim: { attachments: [mock, spec] } });
+      expect((await runTurn(s.deps, s.claimed.turn, run("trn-files"))).outcome).toBe("done");
+      const dir = `${api.root}/factory/attachments`;
+      expect(new Uint8Array(readFileSync(`${dir}/mock.png`))).toEqual(mock.data);
+      expect(readFileSync(`${dir}/spec.md`, "utf8")).toBe("# Spec\nThe header is blue.\n");
+      expect(statSync(`${dir}/mock.png`).mode & 0o777).toBe(0o644);
+      expect(readdirSync(dir).sort(), "no draft is left behind").toEqual(["mock.png", "spec.md"]);
+      const input = StoredTurnInput.parse(JSON.parse(readFileSync(turnPaths(`${api.root}/factory`, s.claimed.turn).input, "utf8")));
+      expect(input.prompt).toContain("Create hello.txt\n\nThe person who filed the task attached these files.");
+      expect(input.prompt).toContain(`- ${dir}/mock.png (image/png, 10 B)`);
+      expect(input.prompt).toContain(`- ${dir}/spec.md (text/plain, 27 B)`);
+
+      rmSync(`${dir}/spec.md`);
+      writeFileSync(`${dir}/mock.png`, "kept as it is");
+      const { sandbox } = await loadTurnProgress(pg.db, s.claimed.turn);
+      if (sandbox.state !== "attached") throw new Error("the turn attached no sandbox");
+      const { sandboxId } = sandbox;
+      const placed = await placeAttachments(s.deps, s.claimed.job, sandboxId);
+      expect(placed.files.map((file) => file.name)).toEqual(["mock.png", "spec.md"]);
+      expect(readFileSync(`${dir}/spec.md`, "utf8"), "a missing file is uploaded again").toBe("# Spec\nThe header is blue.\n");
+      expect(readFileSync(`${dir}/mock.png`, "utf8"), "a file already there is not uploaded twice").toBe("kept as it is");
+
+      await settleScratchPr(s.claimed);
+      const p = await loadTurnProgress(pg.db, s.claimed.turn);
+      const at = { job: p.job, attempt: { n: p.attempt, version: p.attemptVersion } };
+      const message = (prompt: string) => ({ kind: "steer", cause: { kind: "follow_up", after: s.claimed.turn }, prompt, model: null, resume: "previous" }) as const;
+      const promptOfTurn = async (prompt: string, runId: string) => {
+        const requested = await pg.db.transaction((tx) => requestTurn(tx, at, message(prompt), NO_LIMIT));
+        if (requested.kind !== "requested") throw new Error(`expected requested, got ${requested.kind}`);
+        await expect(runTurn({ ...s.deps, crash: throwOnNthHit("after-input", 1).hook }, requested.turn, run(runId))).rejects.toBeInstanceOf(Crash);
+        return { resume: (await loadTurnProgress(pg.db, requested.turn)).turn.resume, prompt: TurnInput.parse(JSON.parse(readFileSync(turnPaths(`${api.root}/factory`, requested.turn).input, "utf8"))).prompt };
+      };
+      await pg.db.update(schema.turns).set({ sessionId: null }).where(eq(schema.turns.job, s.claimed.job));
+      const fresh = await promptOfTurn("use the mock's colors", "trn-files-fresh");
+      expect(fresh.resume, "no earlier turn recorded a session").toBeNull();
+      expect(fresh.prompt, "a later turn that opens a session is told of the files too").toContain(`use the mock's colors\n\nThe person who filed the task attached these files.`);
+
+      const { s: plain } = await clean();
+      expect(await placeAttachments(plain.deps, plain.claimed.job, sandboxId), "a job with no file touches no sandbox").toEqual({ dir, files: [] });
+      const plainInput = StoredTurnInput.parse(JSON.parse(readFileSync(turnPaths(`${api.root}/factory`, plain.claimed.turn).input, "utf8")));
+      expect(plainInput.prompt).not.toContain("attached");
+    },
+    TIMEOUT,
+  );
 
   test(
     "a clean run stores every line once, moves the stage per report, and dispatches openPr",
