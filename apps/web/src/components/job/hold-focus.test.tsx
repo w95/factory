@@ -21,7 +21,7 @@ const at = (event: FeedEvent["event"], stream: FeedEvent["stream"] = "job"): Fee
   return { cursor: `100-${seq}`, at: new Date(1_700_000_000_000 + seq * 1000).toISOString(), stream, attempt: stream === "attempt" ? 1 : null, turn: stream === "job" ? null : TURN, streamVersion: seq, source: "web", event };
 };
 const started = () => [
-  at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null } }),
+  at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }),
   at({ type: "turn.requested", payload: { turn_id: TURN, n: 1, kind: "start", prompt: "Create hello.txt", model: null } }, "attempt"),
   at({ type: "job.stage_changed", payload: { from: "queued", to: "implementing", cause: "report", move_id: "m:1", at: new Date().toISOString() } }),
 ];

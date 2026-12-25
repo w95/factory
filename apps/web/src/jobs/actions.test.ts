@@ -66,6 +66,22 @@ describeDb("the New job form's createJob action", () => {
 
   const jobs = async () => database!.db.select({ harness: schema.jobs.harness, model: schema.jobs.model }).from(schema.jobs);
 
+  test("createJob stores the MCP servers checked in the composer, none when all are unchecked, and no pick when the composer showed none", async () => {
+    const picks = async (fill: (form: FormData) => void) => {
+      await database!.db.delete(schema.jobs);
+      const form = jobForm("codex");
+      fill(form);
+      const outcome = await outcomeOf(createJob({ error: null }, form));
+      const [row] = await database!.db.select({ mcpServers: schema.jobs.mcpServers }).from(schema.jobs);
+      return "state" in outcome ? outcome.state : row?.mcpServers;
+    };
+    await saveConnection(database!.db, keys, "codex", { method: "api_key", apiKey: "sk-test-mcp-pick-0000000000" }, actorOf("owner1"));
+    expect(await picks(() => {})).toBeNull();
+    expect(await picks((form) => (form.set("mcpPick", "1"), form.append("mcp", "linear"), form.append("mcp", "docs")))).toEqual(["docs", "linear"] as never);
+    expect(await picks((form) => form.set("mcpPick", "1"))).toEqual([]);
+    expect(await picks((form) => (form.set("mcpPick", "1"), form.append("mcp", "Not A Name")))).toMatchObject({ error: expect.any(String) });
+  });
+
   test("createJob refuses a repository that is not registered, one that is disabled, and a form without one", async () => {
     const disabled = RepoFullName.parse("acme/archived");
     await database!.db.insert(schema.repos).values({ fullName: disabled, enabled: false });

@@ -82,7 +82,7 @@ async function afterStepFailed(deps: TurnDeps, p: TurnProgress, step: ActiveStep
 
 async function mcpOf(deps: TurnDeps, turn: TurnId): Promise<TurnMcp | null> {
   if (!deps.mcp) return null;
-  const servers = await deps.mcp.servers();
+  const servers = await deps.mcp.servers(turn);
   return servers.length ? { base_url: deps.mcp.baseUrl, token: deps.mcp.tokenFor(turn), servers } : null;
 }
 

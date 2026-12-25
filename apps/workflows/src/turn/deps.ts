@@ -45,8 +45,8 @@ export interface LlmAccess {
 export interface McpAccess {
   baseUrl: string;
   tokenFor: (turn: TurnId) => string;
-  /** The servers turned on now. A turn keeps the list it started with. */
-  servers: () => Promise<McpServerName[]>;
+  /** The servers turned on now, narrowed to the pick of the turn's job. A turn keeps the list it started with. */
+  servers: (turn: TurnId) => Promise<McpServerName[]>;
 }
 
 export interface ConnectionStore {

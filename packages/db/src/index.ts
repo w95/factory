@@ -30,6 +30,7 @@ export {
   admitMcpCall,
   deleteMcpServer,
   enabledMcpServerNames,
+  mcpServersOfTurn,
   listMcpServers,
   type McpAdmission,
   type McpCallEnd,

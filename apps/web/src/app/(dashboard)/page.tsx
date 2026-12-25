@@ -1,5 +1,5 @@
 import { can, repoHarness, resolveHarness, setupRemaining, workspaceHarness } from "@factory/core";
-import { listConnections, listRepos, loadSettings } from "@factory/db";
+import { enabledMcpServerNames, listConnections, listRepos, loadSettings } from "@factory/db";
 import { GitBranchIcon } from "lucide-react";
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
 export default async function Home() {
   const me = await requirePrincipal();
   const mayChangeSettings = can(me.role, "change_settings");
-  const [connections, repos, settings, steps] = await Promise.all([listConnections(db().db), listRepos(db().db), loadSettings(db().db), mayChangeSettings ? setupSteps() : []]);
+  const [connections, repos, settings, steps, mcpServers] = await Promise.all([listConnections(db().db), listRepos(db().db), loadSettings(db().db), mayChangeSettings ? setupSteps() : [], enabledMcpServerNames(db().db)]);
   const next = homeSetupStep(steps);
   const required = steps.filter((step) => !step.optional).length;
   const notice = next?.href ? <SetupNudgeLink step={{ ...next, href: next.href }} done={required - setupRemaining(steps)} total={required} /> : null;
@@ -33,7 +33,7 @@ export default async function Home() {
       <section aria-label="New job" className="flex flex-col">
         {enabled.length > 0 ? (
           <>
-            <NewJobForm submissionId={randomUUID()} login={me.login} repos={enabled} connected={connected} preset={workspaceHarness(settings)} configure={mayChangeSettings} notice={notice} />
+            <NewJobForm submissionId={randomUUID()} login={me.login} repos={enabled} connected={connected} preset={workspaceHarness(settings)} mcpServers={mcpServers} configure={mayChangeSettings} notice={notice} />
           </>
         ) : (
           <>

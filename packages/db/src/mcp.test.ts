@@ -5,7 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { claimJob } from "./jobs";
 import { llmTurnToken, turnOfLlmToken } from "./llm";
-import { admitMcpCall, deleteMcpServer, enabledMcpServerNames, listMcpServers, mcpTurnToken, openMcpUpstream, resealMcpServers, saveMcpServer, setMcpServerEnabled, settleMcpCall, turnOfMcpToken } from "./mcp";
+import { admitMcpCall, deleteMcpServer, enabledMcpServerNames, listMcpServers, mcpServersOfTurn, mcpTurnToken, openMcpUpstream, resealMcpServers, saveMcpServer, setMcpServerEnabled, settleMcpCall, turnOfMcpToken } from "./mcp";
 import { migrate } from "./migrate";
 import { createDatabase, type Database } from "./pool";
 import { seedRepo } from "./repos";
@@ -36,9 +36,9 @@ describeDb("MCP servers on Postgres", () => {
     await pg.db.delete(mcpServers);
   });
 
-  async function runningTurn(): Promise<TurnId> {
+  async function runningTurn(mcpServers?: McpServerName[]): Promise<TurnId> {
     const sandboxId = SandboxId.parse("sbx-mcpdb");
-    const { turn } = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "t", repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }, NO_LIMIT).then(started);
+    const { turn } = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "t", repo: RepoFullName.parse("acme/web"), claimedBy: "owner", mcpServers }, NO_LIMIT).then(started);
     for (const fact of [
       { kind: "sandbox_reserved", name: "fx-mcpdb", recipeHash: null },
       { kind: "sandbox_attached", name: "fx-mcpdb", sandboxId, snapshotId: SnapshotId.parse("snp-mcpdb"), credential: "api_key" },
@@ -101,6 +101,21 @@ describeDb("MCP servers on Postgres", () => {
     expect(turnOfLlmToken(keys, mcpTurnToken(keys, turn))).toBeNull();
     expect(turnOfMcpToken(keys, mcpTurnToken(keys, turn).replace(/^smt1/, "sft1"))).toBeNull();
     expect(turnOfMcpToken(sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: "c".repeat(32) }), mcpTurnToken(keys, turn))).toBeNull();
+  });
+
+  test("a job's pick narrows the servers its turns are handed and the ones the gateway admits", async () => {
+    const docs = McpServerName.parse("docs");
+    await saveMcpServer(pg.db, keys, draft, owner);
+    await saveMcpServer(pg.db, keys, { ...draft, name: docs }, owner);
+    const [every, picked, none] = [await runningTurn(), await runningTurn([docs, McpServerName.parse("gone")]), await runningTurn([])];
+    expect([await mcpServersOfTurn(pg.db, every), await mcpServersOfTurn(pg.db, picked), await mcpServersOfTurn(pg.db, none)]).toEqual([[docs, linear], [docs], []]);
+    const call = (turn: TurnId, server: McpServerName) => admitMcpCall(pg.db, { id: randomUUID(), turn, server, method: "ping", tool: null, now: new Date() }, LIMITS);
+    expect(await call(every, linear)).toEqual({ kind: "admitted" });
+    expect(await call(picked, docs)).toEqual({ kind: "admitted" });
+    expect(await call(picked, linear), "the turn's token does not open a server its job left out").toEqual({ kind: "refused", reason: "not_picked" });
+    expect(await call(none, docs)).toEqual({ kind: "refused", reason: "not_picked" });
+    await setMcpServerEnabled(pg.db, docs, false, owner);
+    expect(await mcpServersOfTurn(pg.db, picked), "a picked server that is off is not handed out").toEqual([]);
   });
 
   test("admission holds a turn to its open calls and its total, and frees a slot when a call settles or goes stale", async () => {

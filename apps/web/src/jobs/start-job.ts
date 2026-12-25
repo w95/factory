@@ -1,4 +1,4 @@
-import { HARNESS_IDS, HARNESSES, type HarnessId, offersModel, type Principal, RepoFullName, turnCredentialSource } from "@factory/core";
+import { HARNESS_IDS, HARNESSES, type HarnessId, MCP_LIMITS, McpServerName, offersModel, type Principal, RepoFullName, turnCredentialSource } from "@factory/core";
 import { connectionMethod, type Db } from "@factory/db";
 import { TASK_MAX } from "@factory/events";
 import { intake, type IntakeDeps, type IntakeRefusal, type IntakeResult, uuidOf } from "@factory/sources";
@@ -14,6 +14,8 @@ export const NewJobForm = z
       .string()
       .nullish()
       .transform((model) => model || null),
+    /** Null when the composer showed no pick, so the job gets every server that is on. An empty list is a job with none. */
+    mcpServers: z.array(McpServerName).max(MCP_LIMITS.servers).nullable().default(null),
   })
   .refine((form) => (form.harness === undefined ? form.model === null : offersModel(form.harness, form.model)), { message: "That harness does not offer this model. Pick one from the list.", path: ["model"] });
 export type NewJobForm = z.infer<typeof NewJobForm>;
@@ -35,5 +37,5 @@ export const START_REFUSALS: Readonly<Record<IntakeRefusal, (form: NewJobForm) =
 };
 
 export function startJob(deps: IntakeDeps, me: Principal, form: NewJobForm): Promise<IntakeResult> {
-  return intake(deps, { source: "dashboard", externalId: uuidOf(form.submissionId, form.task), task: form.task, repo: form.repo, by: me.actor, harness: form.harness, model: form.model });
+  return intake(deps, { source: "dashboard", externalId: uuidOf(form.submissionId, form.task), task: form.task, repo: form.repo, by: me.actor, harness: form.harness, model: form.model, mcpServers: form.mcpServers });
 }

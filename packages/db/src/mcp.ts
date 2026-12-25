@@ -1,7 +1,7 @@
 import { type ActorId, HARD_DEADLINE_GRACE_MS, type McpAllowedTools, type McpAuthHeader, type McpServerName, MCP_LIMITS, type TurnId } from "@factory/core";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db, Queryable, Tx } from "./pool";
-import { type McpCallEnd, mcpCalls, mcpServers, turns } from "./schema";
+import { jobs, type McpCallEnd, mcpCalls, mcpServers, turns } from "./schema";
 import { needsReseal, type SealingKeys, seal, unseal } from "./sealed";
 import { turnTokens } from "./turn-token";
 
@@ -76,10 +76,21 @@ export async function deleteMcpServer(db: Queryable, name: McpServerName): Promi
 
 export const listMcpServers = (db: Queryable): Promise<McpServerInfo[]> => db.select(info).from(mcpServers).orderBy(asc(mcpServers.name));
 
-/** The servers a turn that starts now is handed. */
 export async function enabledMcpServerNames(db: Queryable): Promise<McpServerName[]> {
   const rows = await db.select({ name: mcpServers.name }).from(mcpServers).where(eq(mcpServers.enabled, true)).orderBy(asc(mcpServers.name));
   return rows.map((row) => row.name);
+}
+
+/** The pick of the turn's job: null is every server that is on. */
+async function pickedMcpServers(db: Queryable, turn: TurnId): Promise<McpServerName[] | null> {
+  const [row] = await db.select({ picked: jobs.mcpServers }).from(turns).innerJoin(jobs, eq(jobs.id, turns.job)).where(eq(turns.id, turn));
+  return row?.picked ?? null;
+}
+
+/** The servers a turn that starts now is handed: the ones that are on, narrowed to its job's pick. */
+export async function mcpServersOfTurn(db: Queryable, turn: TurnId): Promise<McpServerName[]> {
+  const [enabled, picked] = await Promise.all([enabledMcpServerNames(db), pickedMcpServers(db, turn)]);
+  return picked ? enabled.filter((name) => picked.includes(name)) : enabled;
 }
 
 export interface McpUpstream {
@@ -116,7 +127,7 @@ export async function resealMcpServers(db: Queryable, keys: SealingKeys): Promis
   return { resealed, current: rows.length - resealed };
 }
 
-export type McpRefusal = "unknown_turn" | "not_running" | "expired" | "too_many_calls" | "too_many_open_calls";
+export type McpRefusal = "unknown_turn" | "not_running" | "expired" | "not_picked" | "too_many_calls" | "too_many_open_calls";
 export type McpAdmission = { kind: "admitted" } | { kind: "refused"; reason: McpRefusal };
 
 export interface McpCallRequest {
@@ -148,6 +159,8 @@ export async function admitMcpCall(db: Db, call: McpCallRequest, limits: McpCall
     if (!turn) return refused("unknown_turn");
     if (turn.state !== "running") return refused("not_running");
     if (!turn.deadline || call.now.getTime() >= turn.deadline.getTime() + HARD_DEADLINE_GRACE_MS) return refused("expired");
+    const picked = await pickedMcpServers(tx, call.turn);
+    if (picked && !picked.includes(call.server)) return refused("not_picked");
     const [count] = await tx
       .select({
         all: sql<number>`count(*)::int`,

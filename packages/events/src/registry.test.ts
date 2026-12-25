@@ -93,6 +93,14 @@ describe("the attempt rule", () => {
     expect(() => factory.jobClaimed.payload.parse({ ...claim, harness_from: "guessed" })).toThrow();
   });
 
+  test("a job.claimed stored before the MCP pick parses as every server, and a pick keeps its names", () => {
+    const claim = { key: "d-abc", title: "Fix the footer", repo: "acme/web" };
+    expect(factory.jobClaimed.payload.parse(claim).mcp_servers).toBeNull();
+    expect(factory.jobClaimed.payload.parse({ ...claim, mcp_servers: [] }).mcp_servers).toEqual([]);
+    expect(factory.jobClaimed.payload.parse({ ...claim, mcp_servers: ["docs", "linear"] }).mcp_servers).toEqual(["docs", "linear"] as never);
+    expect(() => factory.jobClaimed.payload.parse({ ...claim, mcp_servers: ["Not A Name"] })).toThrow();
+  });
+
   test("a writer stamps no attempt on attempt 1, so its rows parse on a build older than the attempt rule", () => {
     expect(factory.attemptIfLater(1 as never)).toBeUndefined();
     expect(factory.attemptIfLater(2 as never)).toBe(2 as never);

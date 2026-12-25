@@ -114,14 +114,32 @@ try {
   const stored = await rows("select row_to_json(s)::text from mcp_servers s");
   expect(!stored.includes("verify-mcp-credential") && !(await page.content()).includes("verify-mcp-credential"), "neither the row nor the page holds the credential in the clear");
 
-  await page.goto("/");
-  await page.getByRole("textbox", { name: "Task" }).fill(`verify mcp ${new Date().toISOString()}`);
-  await page.getByRole("button", { name: "Start job" }).click();
-  await page.waitForURL(/\/jobs\/[^/]+$/);
-  const job = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1) ?? "");
-  await page.getByRole("list", { name: "Activity log" }).getByText("Turn 1 started").waitFor({ timeout: 60_000 });
-  const turn = await rows(`select id from turns where job = '${job}' order by requested_at limit 1`);
-  const input = JSON.parse(readFileSync(join(runEnv.FACTORY_LOCAL_SANDBOX_ROOT, "factory/turns", turn, "input.json"), "utf8")) as { mcp?: { base_url: string; token: string | null; servers: string[] } };
+  const startJob = async (pick: boolean) => {
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "Task" }).fill(`verify mcp ${pick ? "picked" : "left out"} ${new Date().toISOString()}`);
+    await page.getByRole("button", { name: /^MCP servers/ }).click();
+    const item = page.getByRole("menuitemcheckbox", { name: NAME });
+    expect((await item.getAttribute("aria-checked")) === "true", "the composer's MCP menu lists the server, on");
+    if (!pick) await item.click();
+    await capture(pick ? "03b-composer-picked" : "03c-composer-left-out", "main");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Start job" }).click();
+    await page.waitForURL(/\/jobs\/[^/]+$/);
+    const started = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1) ?? "");
+    await page.getByRole("list", { name: "Activity log" }).getByText("Turn 1 started").waitFor({ timeout: 60_000 });
+    return { job: started, turn: await rows(`select id from turns where job = '${started}' order by requested_at limit 1`) };
+  };
+  const inputOf = (id: string) => JSON.parse(readFileSync(join(runEnv.FACTORY_LOCAL_SANDBOX_ROOT, "factory/turns", id, "input.json"), "utf8")) as { mcp?: { base_url: string; token: string | null; servers: string[] } };
+
+  const without = await startJob(false);
+  expect((await rows(`select mcp_servers::text from jobs where id = '${without.job}'`)) === "[]", "a job started with the server unchecked stores an empty pick");
+  expect(inputOf(without.turn).mcp === undefined, "its turn's input names no gateway");
+  const [leftOut] = await bridge(without.turn, [{ id: 1, method: "tools/list" }]);
+  expect(leftOut?.error !== undefined && seen.length === 0, "its turn's token does not open the server it left out", { leftOut });
+
+  const { job, turn } = await startJob(true);
+  expect((await rows(`select mcp_servers::text from jobs where id = '${job}'`)) === `["${NAME}"]`, "a job started with the server checked stores the pick");
+  const input = inputOf(turn);
   expect(
     input.mcp?.token === null && Bun.deepEquals(input.mcp.servers, [NAME]) && new URL(input.mcp.base_url).port === new URL(runEnv.VERIFY_BASE_URL).port && new URL(input.mcp.base_url).pathname === "/api/mcp",
     "the running turn's input names the gateway and the server, and the driver has taken the token out",

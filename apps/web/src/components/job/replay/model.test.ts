@@ -195,7 +195,7 @@ describe("the window's starting stage", () => {
   };
   const started = (id: string): FeedEvent => feed({ type: "tool.started", payload: { call_id: id, title: id, kind: "execute", input: "ls" } });
   const events = (): FeedEvent[] => [
-    feed({ type: "job.claimed", payload: { key: "d-abc", title: "Add hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null } }, "job"),
+    feed({ type: "job.claimed", payload: { key: "d-abc", title: "Add hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job"),
     feed({ type: "turn.requested", payload: { turn_id: TURN_ID, n: 1, kind: "start", prompt: "Add hello.txt", model: null } }),
     feed({ type: "stage.reported", payload: { stage: "implementing", summary: "Writing it." } }),
     started("a"),
@@ -232,7 +232,7 @@ describe("the plan and the PR badge over a window", () => {
     feed({ type: "job.stage_changed", payload: { from, to, cause, move_id: `m:${n}`, at: new Date(T0).toISOString() } }, "job");
   /** Implementing, Verifying and a PR request, then the PR stage, then a review that sends the job back to Implementing. */
   const sentBack = (): FeedEvent[] => [
-    feed({ type: "job.claimed", payload: { key: "d-abc", title: "Add hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null } }, "job"),
+    feed({ type: "job.claimed", payload: { key: "d-abc", title: "Add hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job"),
     feed({ type: "turn.requested", payload: { turn_id: TURN_ID, n: 1, kind: "start", prompt: "Add hello.txt", model: null } }),
     feed({ type: "stage.reported", payload: { stage: "implementing", summary: "Writing it." } }),
     ...tools(3),
@@ -285,7 +285,7 @@ describe("the plan, the trace and the tool calls over every row", () => {
   ];
   /** Two turns: the first implements with five calls and asks; after many holds, the second verifies with three calls. */
   const longJob = (): FeedEvent[] => [
-    feed({ type: "job.claimed", payload: { key: "d-abc", title: "Add hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null } }, "job"),
+    feed({ type: "job.claimed", payload: { key: "d-abc", title: "Add hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job"),
     feed({ type: "turn.requested", payload: { turn_id: TURN, n: 1, kind: "start", prompt: "Add hello.txt", model: null } }),
     feed({ type: "stage.reported", payload: { stage: "implementing", summary: "Writing it." } }),
     ...["a", "b", "c", "d", "e"].flatMap((id) => call(id)),

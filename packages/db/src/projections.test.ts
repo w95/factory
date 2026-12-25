@@ -87,6 +87,7 @@ describeDb("jobs projection", () => {
       harness: "claude",
       model: null,
       harnessFrom: null,
+      mcpServers: null,
       archivedAt: null,
       claimTx: claimed.tx,
       turnActivityAt: null,
@@ -418,7 +419,7 @@ describeDb("jobs projection", () => {
 
     const old = newJob();
     await pg.db.transaction((tx) => claim(tx, old, "FAC-OLD"));
-    await pg.db.execute(sql`update events set payload = payload - 'harness' - 'model' - 'harness_from' where stream = ${jobStream(old)} and type = 'job.claimed'`);
+    await pg.db.execute(sql`update events set payload = payload - 'harness' - 'model' - 'harness_from' - 'mcp_servers' where stream = ${jobStream(old)} and type = 'job.claimed'`);
     const [stored] = await pg.db.select({ payload: events.payload }).from(events).where(and(eq(events.stream, jobStream(old)), eq(events.type, "job.claimed")));
     expect(stored!.payload, "the claim is stored as one written before P4-5").toEqual({ key: "FAC-OLD", title: "Sort the list", repo: "acme/web" });
 
@@ -427,6 +428,16 @@ describeDb("jobs projection", () => {
     await rebuild(pg.db);
     expect(await row(old)).toMatchObject({ harness: "claude", model: null, harnessFrom: null });
     expect(await row(codex.job), "db:rebuild keeps a new claim's harness").toMatchObject({ harness: "codex", model: "gpt-6.2-sol", harnessFrom: "repo" });
+  });
+
+  test("job.claimed with an MCP pick writes it to jobs, sorted and without repeats, and a rebuild keeps it", async () => {
+    const pick = (mcpServers: string[] | null) => claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Add a README", repo: RepoFullName.parse("acme/web"), claimedBy: "owner", mcpServers: mcpServers as never }, NO_LIMIT).then(started);
+    const [picked, none, every] = [await pick(["linear", "docs", "linear"]), await pick([]), await pick(null)];
+    expect([(await row(picked.job))?.mcpServers, (await row(none.job))?.mcpServers, (await row(every.job))?.mcpServers]).toEqual([["docs", "linear"], [], null] as never);
+    await pg.db.update(jobs).set({ mcpServers: null }).where(eq(jobs.id, picked.job));
+    expect((await checkRebuild(pg.db)).tables.find((t) => t.table === "jobs")!.differing[picked.job], "db:rebuild --check").toEqual(["mcp_servers"]);
+    await rebuild(pg.db);
+    expect((await row(picked.job))?.mcpServers).toEqual(["docs", "linear"] as never);
   });
 
   test("db:rebuild equals the live projection with an attempt 2 in the log", async () => {

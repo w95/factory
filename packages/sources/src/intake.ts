@@ -1,4 +1,4 @@
-import { type ActorId, type HarnessChoice, type HarnessId, type RepoFullName, repoHarness, resolveHarness, type Source, type TaskStarter, workspaceHarness, type WorkspaceSettings } from "@factory/core";
+import { type ActorId, type HarnessChoice, type HarnessId, type McpServerName, type RepoFullName, repoHarness, resolveHarness, type Source, type TaskStarter, workspaceHarness, type WorkspaceSettings } from "@factory/core";
 import { type Claimed, claimJob, type Db, type Tx, enabledRepo, JobPruned, kickJob, kickWaitingJobs, reviveTurn } from "@factory/db";
 
 export interface IntakeDeps {
@@ -16,6 +16,8 @@ export interface IntakeRequest {
   by: ActorId;
   harness?: HarnessId | undefined;
   model?: string | null;
+  /** The MCP servers picked in the composer. Left out, the job gets every server that is on. */
+  mcpServers?: readonly McpServerName[] | null;
   /** The ticket's `agent:` and `model:` labels, as `parseOverrides` read them. A source sends these or a pick, never both. */
   label?: HarnessChoice | null;
   /** Passed to `claimJob`: a claim it refuses throws `ClaimSuperseded`. */
@@ -37,7 +39,7 @@ export async function intake(deps: IntakeDeps, req: IntakeRequest): Promise<Inta
     { from: "repo", value: repoHarness(repo.policy) },
     { from: "workspace", value: workspaceHarness(deps.settings) },
   ]);
-  const claimed = await claimJob(deps.db, { source: req.source, externalId: req.externalId, task: req.task, repo: req.repo, claimedBy: req.by, harness, model, harnessFrom: from }, deps.settings.maxRunning, req.holds).catch((error: unknown) => {
+  const claimed = await claimJob(deps.db, { source: req.source, externalId: req.externalId, task: req.task, repo: req.repo, claimedBy: req.by, harness, model, harnessFrom: from, mcpServers: req.mcpServers ? [...req.mcpServers] : null }, deps.settings.maxRunning, req.holds).catch((error: unknown) => {
     if (error instanceof JobPruned) return null;
     throw error;
   });
