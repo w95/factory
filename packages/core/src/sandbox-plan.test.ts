@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isLargerSandboxPlan, largerSandboxPlans, nextSandboxPlan, SANDBOX_MEMORY_ENV_NAMES, SANDBOX_MEMORY_RESERVE_MB, SANDBOX_PLAN_SIZE, SANDBOX_PLANS, sandboxMemoryEnv, sandboxPlanFor, sandboxPlanLabel } from "./sandbox-plan";
+import { isLargerSandboxPlan, largerSandboxPlans, nextSandboxPlan, SANDBOX_MEMORY_ENV_NAMES, SANDBOX_MEMORY_RESERVE_MB, SANDBOX_PLAN_SIZE, SANDBOX_PLANS, sandboxMemoryEnv, sandboxMemoryLimitMb, sandboxPlanFor, sandboxPlanLabel } from "./sandbox-plan";
 
 describe("sandbox plans", () => {
   test("the ladder never shrinks in CPU or memory, so a higher rank is never a smaller sandbox", () => {
@@ -32,6 +32,10 @@ describe("sandbox plans", () => {
       expect(limitMb).toBeGreaterThan(Number(env.FACTORY_SANDBOX_MEMORY_MB) / 2);
       expect(Object.keys(env).sort()).toEqual([...SANDBOX_MEMORY_ENV_NAMES].sort());
     }
+  });
+
+  test("the memory limit of every plan is its memory in MB less the reserve", () => {
+    for (const plan of SANDBOX_PLANS) expect(sandboxMemoryLimitMb(plan)).toBe(SANDBOX_PLAN_SIZE[plan].memoryGb * 1024 - SANDBOX_MEMORY_RESERVE_MB);
   });
 
   test("the label reads as CPU and memory", () => {
