@@ -51,7 +51,13 @@ import {
   reportMoveId,
   sandboxAskMoveId,
   sandboxQuestion,
+  type SandboxCheckpoint,
+  type SandboxMigrate,
+  type SandboxQuestion,
+  type SandboxQuestionCause,
+  sandboxQuestionCauseOf,
   type SandboxUpgrade,
+  type WorkspaceRestore,
   sanitizeDisplay,
   type QuestionId,
   type RetryRecord,
@@ -123,7 +129,7 @@ export interface LatestMessage {
 
 export type TimelineItem = { key: string; at: string } & (
   | { kind: "queued"; title: string; repo: string }
-  | { kind: "stage"; from: Stage; to: Stage; cause: StoredCause }
+  | { kind: "stage"; from: Stage; to: Stage; cause: StoredCause; sandbox?: SandboxQuestionCause }
   | { kind: "stage_refused"; from: Stage; to: Stage; reason: string }
   | { kind: "turn"; turn: TurnId; n: number; mark: TurnMark }
   | { kind: "message"; turn: TurnId; messageId: string; role: "assistant" | "thought"; text: string; clipped: boolean }
@@ -131,6 +137,8 @@ export type TimelineItem = { key: string; at: string } & (
   | { kind: "plan"; turn: TurnId; entries: { content: string; status: string }[] }
   | { kind: "report"; turn: TurnId; report: StageReport }
   | { kind: "pr"; turn: TurnId; request: PrRequest | null }
+  | { kind: "sandbox_request"; turn: TurnId; reason: string }
+  | { kind: "restore"; restore: WorkspaceRestore }
   | { kind: "pr_opened"; turn: TurnId; number: number; url: string; evidence: PrEvidence | null }
   | { kind: "pr_failed"; turn: TurnId; reason: StoredPrFailure; detail: string }
   | { kind: "setup"; result: { ok: true } | { ok: false; step: string; exitCode: number | null; excerpt: string } }
@@ -158,6 +166,8 @@ export interface AttemptStart {
   pr: AttemptRow["pr"];
   /** Set when a person's sandbox upgrade opened the attempt. */
   upgrade?: SandboxUpgrade;
+  /** Set when the upgrade was Upgrade and migrate the files: the checkpoint the new attempt starts from, and when the attempt before it stopped. */
+  migrate?: { checkpoint: SandboxMigrate; stoppedAt: string };
 }
 
 /** An earlier attempt's row comes from its retry record, the current one's from the live view. */
@@ -270,6 +280,8 @@ export interface JobView {
   question: OpenQuestion | null;
   /** The last waiting report, which becomes the question when its own move lands (the projection's rule). */
   reported: { moveId: string; question: OpenQuestion } | null;
+  /** What a sandbox question asked now would say: the attempt's newest restorable checkpoint and the agent's newest request for a larger sandbox. */
+  sandboxAsk: SandboxAsk;
   answers: Partial<Record<QuestionId, GivenAnswer>>;
   controls: Record<string, ControlView>;
   /** control.received per control id: the turn and the turn stream seq it was received at. */
@@ -321,9 +333,16 @@ export interface MergeView {
 
 const NO_MERGE: MergeView = { prState: null, decision: null, merging: null, watch: null };
 
-const attemptReset = (): Partial<JobView> => ({ driver: null, commandFacts: [], commands: [], sandbox: NO_SANDBOX, clock: NO_SANDBOX_CLOCK, checks: null, checkHeads: [], prompt: null, question: null, reported: null, answers: {}, controls: {}, received: {}, turns: [], pr: null, merge: NO_MERGE, retry: null, retryRefused: null, closing: null, failedBy: null, path: ["queued"], prRequest: null, prDispatched: false, trace: EMPTY_TRACE, latestMessage: null, reactorFailure: NO_REACTOR_FAILURES });
+export interface SandboxAsk {
+  checkpoint: SandboxCheckpoint | null;
+  request: { turn: TurnId; reason: string } | null;
+}
 
-export const EMPTY_VIEW: JobView = { title: null, harness: DEFAULT_JOB_HARNESS, harnessFrom: null, repo: null, prompt: null, attachments: [], stage: "queued", attempt: 1, earlier: [], retry: null, retryRefused: null, closing: null, failedBy: null, question: null, reported: null, answers: {}, controls: {}, received: {}, turns: [], pr: null, merge: NO_MERGE, driver: null, commandFacts: [], commands: [], sandbox: NO_SANDBOX, clock: NO_SANDBOX_CLOCK, checks: null, checkHeads: [], activity: [], items: [], hasOlder: false, windowStage: "queued", path: ["queued"], prRequest: null, prDispatched: false, trace: EMPTY_TRACE, latestMessage: null, reactorFailure: NO_REACTOR_FAILURES, cursor: "0-0", events: 0, rowKeyBySlot: {}, unloadedUpdates: [] };
+const NO_SANDBOX_ASK: SandboxAsk = { checkpoint: null, request: null };
+
+const attemptReset = (): Partial<JobView> => ({ driver: null, commandFacts: [], commands: [], sandbox: NO_SANDBOX, clock: NO_SANDBOX_CLOCK, checks: null, checkHeads: [], prompt: null, question: null, reported: null, sandboxAsk: NO_SANDBOX_ASK, answers: {}, controls: {}, received: {}, turns: [], pr: null, merge: NO_MERGE, retry: null, retryRefused: null, closing: null, failedBy: null, path: ["queued"], prRequest: null, prDispatched: false, trace: EMPTY_TRACE, latestMessage: null, reactorFailure: NO_REACTOR_FAILURES });
+
+export const EMPTY_VIEW: JobView = { title: null, harness: DEFAULT_JOB_HARNESS, harnessFrom: null, repo: null, prompt: null, attachments: [], stage: "queued", attempt: 1, earlier: [], retry: null, retryRefused: null, closing: null, failedBy: null, question: null, reported: null, sandboxAsk: NO_SANDBOX_ASK, answers: {}, controls: {}, received: {}, turns: [], pr: null, merge: NO_MERGE, driver: null, commandFacts: [], commands: [], sandbox: NO_SANDBOX, clock: NO_SANDBOX_CLOCK, checks: null, checkHeads: [], activity: [], items: [], hasOlder: false, windowStage: "queued", path: ["queued"], prRequest: null, prDispatched: false, trace: EMPTY_TRACE, latestMessage: null, reactorFailure: NO_REACTOR_FAILURES, cursor: "0-0", events: 0, rowKeyBySlot: {}, unloadedUpdates: [] };
 
 export const retryAnswered = (view: JobView, requestId: string): boolean => view.retryRefused?.requestId === requestId;
 
@@ -562,17 +581,19 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       view.repo = event.payload.repo;
       view.attachments = event.payload.attachments;
       return add({ key, at, kind: "queued", title: event.payload.title, repo: event.payload.repo });
-    case "job.stage_changed":
+    case "job.stage_changed": {
       if (event.payload.cause === "stop" || event.payload.cause === "closed") {
         const stop = stopOf(view);
         if (stop) setControl(stop.id, advance("applied"));
       }
+      const asked = event.payload.cause === "sandbox" ? (event.payload.to === "waiting" ? view.reported : { question: view.question })?.question?.sandbox?.cause : undefined;
       view.stage = event.payload.to;
       if (event.payload.to === "failed" && isFailureCause(event.payload.cause)) view.failedBy = event.payload.cause;
       if (event.payload.to !== "waiting") view.question = null;
       else if (view.reported?.moveId === event.payload.move_id) view.question = view.reported.question;
       if (event.payload.cause === "report") return;
-      return add({ key, at, kind: "stage", from: event.payload.from, to: event.payload.to, cause: event.payload.cause });
+      return add({ key, at, kind: "stage", from: event.payload.from, to: event.payload.to, cause: event.payload.cause, ...(asked && { sandbox: asked }) });
+    }
     case "job.stage_refused":
       return add({ key, at, kind: "stage_refused", from: event.payload.from, to: event.payload.to, reason: event.payload.reason });
     case "turn.requested": {
@@ -597,8 +618,8 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       const { turn_id, outcome, cost_usd, reason } = event.payload;
       const t = summary(turn_id);
       if (t) Object.assign(t, { state: OUTCOMES[outcome].state, outcome, costUsd: cost_usd ?? t.costUsd }, reason && { reason });
-      if (asksSandboxQuestion(outcome, reason ?? null)) {
-        const { askedAt: _, ...question } = sandboxQuestion(turn_id, { cause: "frozen", plan: view.clock.plan ?? null }, new Date(at));
+      if (reason && asksSandboxQuestion(outcome, reason)) {
+        const { askedAt: _, ...question } = sandboxQuestion(turn_id, askedSandbox(view, turn_id, sandboxQuestionCauseOf(reason)), new Date(at));
         view.reported = { moveId: sandboxAskMoveId(turn_id), question };
       }
       const metering = turnMetering(t ?? { credential: null, costUsd: cost_usd, tokens: null });
@@ -618,6 +639,7 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
     case "pr.pushing":
       return;
     case "checkpoint.pushed":
+      view.sandboxAsk = { ...view.sandboxAsk, checkpoint: sandboxCheckpointOf(event.payload, at) };
       return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", text: checkpointText(event.payload) });
     case "pr_retry.requested":
       return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", actor: event.payload.by, text: "asked to retry the PR." });
@@ -768,6 +790,10 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
     case "pr.requested":
       if (!turn) return;
       return add({ key, at, kind: "pr", turn, request: event.payload });
+    case "larger_sandbox.requested":
+      if (!turn) return;
+      view.sandboxAsk = { ...view.sandboxAsk, request: { turn, reason: event.payload.reason } };
+      return add({ key, at, kind: "sandbox_request", turn, reason: event.payload.reason });
     case "agent.usage": {
       const t = summary(turn);
       if (!t) return;
@@ -811,7 +837,7 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
         return;
       }
       Object.assign(view, attemptReset(), { attempt: record.of + 1, earlier: [...view.earlier, earlierOf(record, attemptModel(view), view.clock)] });
-      return add({ key, at, kind: "attempt", n: record.of + 1, by: record.by, note: record.note, failure: record.failure.cause, outcome: record.failure.outcome, pr: record.pr, ...(record.upgrade && { upgrade: record.upgrade }) });
+      return add({ key, at, kind: "attempt", n: record.of + 1, by: record.by, note: record.note, failure: record.failure.cause, outcome: record.failure.outcome, pr: record.pr, ...(record.upgrade && { upgrade: record.upgrade }), ...(record.migrate && { migrate: { checkpoint: record.migrate, stoppedAt: record.failure.at } }) });
     }
     case "attempt.retry_requested": {
       const { from, note, by, request_id } = event.payload;
@@ -859,7 +885,7 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       return;
     case "workspace.prepared":
       view.sandbox = { ...view.sandbox, prepared: true };
-      return;
+      return event.payload.restore ? add({ key, at, kind: "restore", restore: event.payload.restore }) : undefined;
     case "workspace.set_up": {
       const { payload } = event;
       return add({ key, at, kind: "setup", result: payload.ok ? { ok: true } : { ok: false, step: payload.step, exitCode: payload.exit_code, excerpt: payload.excerpt } });
@@ -915,6 +941,24 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+type PushedCheckpoint = { files: number; base_sha?: string; worktrees: readonly { name?: string; path?: string }[] };
+
+/**
+ * The question's view of a checkpoint.pushed, as the projection reads it (`migrateOf` in packages/db): the newest one
+ * only, and only when it has a base commit and every worktree has a name and a path.
+ */
+export function sandboxCheckpointOf(pushed: PushedCheckpoint, at: string): SandboxCheckpoint | null {
+  if (!pushed.base_sha || pushed.worktrees.some((w) => w.name === undefined || w.path === undefined)) return null;
+  return { at, files: pushed.files, worktrees: pushed.worktrees.length };
+}
+
+/** The sandbox question a turn's end asks: the cause, the size the attempt ran on, the agent's reason when this turn asked, and the newest restorable checkpoint. */
+function askedSandbox(view: JobView, turn: TurnId, cause: SandboxQuestionCause): SandboxQuestion {
+  const { checkpoint, request } = view.sandboxAsk;
+  const reason = cause === "agent_request" && request?.turn === turn ? request.reason : undefined;
+  return { cause, plan: view.clock.plan ?? null, ...(reason && { reason }), ...(checkpoint && { checkpoint }) };
+}
 
 function checkpointText({ files, worktrees }: { files: number; worktrees: readonly { files: number }[] }): string {
   const total = files + worktrees.reduce((sum, w) => sum + w.files, 0);

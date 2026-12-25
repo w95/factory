@@ -525,7 +525,8 @@ class Step {
     }
     this.state = { ...this.state, reports: this.state.reports + 1 };
     if (request.tool === "report_stage") this.emit({ type: "stage.reported", payload: request.args }, replyTo);
-    else this.emit({ type: "pr.requested", payload: request.args }, replyTo);
+    else if (request.tool === "request_pr") this.emit({ type: "pr.requested", payload: request.args }, replyTo);
+    else this.emit({ type: "larger_sandbox.requested", payload: request.args }, replyTo);
   }
 
   private control(message: ControlMessage, now: number) {

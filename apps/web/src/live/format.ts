@@ -1,4 +1,4 @@
-import { type Answer, answerText, type ComputeUse, computeUsd, type CredentialSource, type FailureCause, formatRate, knownSpendUsd, type ModelSpend, type Question, SANDBOX_OPTION, SANDBOX_QUESTION_OPTIONS, type SandboxQuestion, type SandboxUpgrade, sandboxDecisionOf, sandboxPlanLabel, type SpendLine, SCREENSHOT_LIMITS, type Stage, type ScreenshotRejection, totalTokens, type TurnEndReason, type TurnMetering, type TurnOutcome, type TurnState, type TurnTokens } from "@factory/core";
+import { type Answer, answerText, type ComputeUse, computeUsd, type CredentialSource, type FailureCause, formatRate, knownSpendUsd, type ModelSpend, type Question, SANDBOX_OPTION_LABELS, type SandboxAsked, type SandboxUpgrade, sandboxDecisionOf, sandboxPlanLabel, type SpendLine, SCREENSHOT_LIMITS, type Stage, type ScreenshotRejection, totalTokens, type TurnEndReason, type TurnMetering, type TurnOutcome, type TurnState, type TurnTokens, type WorkspaceRestore } from "@factory/core";
 
 const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -123,7 +123,7 @@ export const OUTCOME_TEXT: Record<TurnOutcome, string> = {
   interrupted: "interrupted",
 };
 
-const REASON_TEXT: Readonly<Record<TurnEndReason, string>> = { frozen: "the sandbox stopped answering" };
+const REASON_TEXT: Readonly<Record<TurnEndReason, string>> = { frozen: "the sandbox stopped answering", agent_request: "the agent asked for a larger sandbox" };
 
 /** `reason` says more than the outcome where the turn's end recorded one, such as a sandbox that froze. */
 export function outcomeText(outcome: TurnOutcome, repo: string | null, reason?: TurnEndReason | null): string {
@@ -272,25 +272,43 @@ export function retryWaitOf({ stage, attempt, retrying, prDispatched }: RetryFac
 }
 
 /** An answer to the sandbox question as the choice it made: "Upgrade to 4 CPU, 8 GB and start over" or "Keep stopped". Null: it decided nothing. */
-export function sandboxAnswerText(sandbox: SandboxQuestion, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string | null {
-  const decision = sandboxDecisionOf(sandbox, answer);
-  if (decision.kind === "upgrade") return `Upgrade to ${sandboxPlanLabel(decision.plan)} and start over`;
-  if (decision.kind === "keep_stopped") return SANDBOX_QUESTION_OPTIONS[SANDBOX_OPTION.keepStopped];
+export function sandboxAnswerText(question: SandboxAsked, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string | null {
+  const decision = sandboxDecisionOf(question, answer);
+  if (decision.kind === "upgrade") return `Upgrade to ${sandboxPlanLabel(decision.plan)} and ${decision.migrate ? "migrate the files" : "start over"}`;
+  if (decision.kind === "continue") return SANDBOX_OPTION_LABELS.continue;
+  if (decision.kind === "keep_stopped") return SANDBOX_OPTION_LABELS.keep_stopped;
   return null;
 }
 
 /** How every answer reads on the page: the sandbox question's choice when it made one, else the option and the text. */
 export const shownAnswerText = (question: Pick<Question, "options" | "sandbox">, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string =>
-  (question.sandbox && sandboxAnswerText(question.sandbox, answer)) || answerText(question, answer);
+  (question.sandbox && sandboxAnswerText({ options: question.options, sandbox: question.sandbox }, answer)) || answerText(question, answer);
 
 /** What happens after an answer is recorded, said under the question until the job moves on. */
-export function afterAnswerText(question: Pick<Question, "sandbox">, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string {
+export function afterAnswerText(question: Pick<Question, "options" | "sandbox">, answer: Pick<Answer, "option" | "text" | "sandboxPlan">): string {
   if (!question.sandbox) return "Starting the answer turn.";
-  const decision = sandboxDecisionOf(question.sandbox, answer);
-  if (decision.kind === "upgrade") return "Starting a new attempt on the larger sandbox.";
+  const decision = sandboxDecisionOf({ options: question.options, sandbox: question.sandbox }, answer);
+  if (decision.kind === "upgrade") return decision.migrate ? "Starting a new attempt on the larger sandbox with the saved files." : "Starting a new attempt on the larger sandbox.";
+  if (decision.kind === "continue") return "Starting the answer turn on this size.";
   if (decision.kind === "keep_stopped") return "The job stops.";
   return "The factory reads the answer.";
 }
 
-/** How a new attempt that a sandbox upgrade opened says so where a retry names its cause. */
-export const upgradeText = ({ to }: SandboxUpgrade): string => `moved the job to a larger sandbox (${sandboxPlanLabel(to)})`;
+/** How a new attempt that a sandbox upgrade opened says so where a retry names its cause. A migrate says it took the saved files along. */
+export const upgradeText = ({ to }: SandboxUpgrade, migrate: boolean = false): string => `moved the job to a larger sandbox (${sandboxPlanLabel(to)})${migrate ? " with the files of its last checkpoint" : ""}`;
+
+const counted = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** The quiet row a migrate's workspace gets: whether the saved files came back, and which worktrees did not. */
+export function restoreText({ main, worktrees }: WorkspaceRestore): { level: "info" | "warn"; text: string } {
+  const restored = worktrees.filter((w) => w.restored).length;
+  const skipped = worktrees.filter((w) => !w.restored);
+  const head =
+    main === "failed"
+      ? "The saved files could not be restored, so the checkout is a fresh clone"
+      : main === "restored"
+        ? "Restored the saved files as uncommitted changes"
+        : "The checkpoint saved no changes in the checkout";
+  const parts = [head, ...(restored ? [`${counted(restored, "worktree")} restored`] : []), ...(skipped.length ? [`${counted(skipped.length, "worktree")} not: ${skipped.map((w) => `${w.name} (${w.why === "outside_workspace" ? "outside the workspace" : "failed"})`).join(", ")}`] : [])];
+  return { level: main === "failed" || skipped.length ? "warn" : "info", text: parts.join(" · ") };
+}

@@ -1,5 +1,5 @@
-import { actorOf, agentQuestionId, AttemptNumber, CommandId, controlIdOf, RepoFullName, SandboxId, sandboxAskMoveId, sandboxQuestionId, factoryEventId, type JobId, jobId, reportMoveId, settleMoveId, type StageMove, TurnId } from "@factory/core";
-import { checksFinished, checksStarted, answerRecorded, attemptStarted, attentionDismissed, commandRequested, controlRequested, driverChanged, baseRefreshed, jobClaimed, jobStageChanged, memoryLimitRaised, prFailed, prOpened, reactorFailed, reactorRecovered, sandboxAttached, sandboxReserved, turnEnded, workspacePrepared } from "@factory/events";
+import { actorOf, agentQuestionId, AttemptNumber, CommandId, controlIdOf, RepoFullName, SANDBOX_REASON_MAX, SandboxId, sandboxAskMoveId, sandboxQuestionId, factoryEventId, type JobId, jobId, reportMoveId, settleMoveId, type StageMove, TurnId } from "@factory/core";
+import { checkpointPushed, checksFinished, checksStarted, answerRecorded, attemptStarted, attentionDismissed, commandRequested, controlRequested, driverChanged, baseRefreshed, jobClaimed, jobStageChanged, memoryLimitRaised, prFailed, prOpened, reactorFailed, reactorRecovered, sandboxAttached, sandboxReserved, turnEnded, turnStarted, workspacePrepared } from "@factory/events";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
@@ -272,7 +272,7 @@ describeDb("jobs projection", () => {
 
     const requestId = randomUUID();
     await pg.db.transaction((tx) => insertEvents(tx, jobStream(id), [{ type: answerRecorded, source, payload: { question_id: asked.id, option: 0, text: " Skip the e2e suite. ", by: "user:u1", request_id: requestId, sandbox_plan: "4c-8g" } }]));
-    const retry = { requestId, from: 1, note: "Skip the e2e suite.", by: "user:u1", upgrade: { from: "2c-4g", to: "4c-8g" } } as const;
+    const retry = { requestId, from: 1, note: "Skip the e2e suite.", by: "user:u1", upgrade: { from: "2c-4g", to: "4c-8g", cause: "frozen" } } as const;
     expect((await row(id))?.retry).toEqual(retry);
     expect((await loadJobProgress(pg.db, id, NO_LIMIT)).retry, "the fold reads the same retry").toMatchObject(retry);
 
@@ -280,6 +280,95 @@ describeDb("jobs projection", () => {
     await pg.db.update(jobs).set({ question: null, retry: null }).where(eq(jobs.id, id));
     await rebuild(pg.db);
     expect(await row(id), "db:rebuild").toMatchObject({ question: asked, retry });
+  });
+
+  test("a done turn's end after the agent asked for a larger sandbox asks the question with cause agent_request and its newest reason, and db:rebuild reproduces it", async () => {
+    const c = await claimed();
+    const id = c.job;
+    const request = (reason: string) => ({ type: "larger_sandbox.requested", payload: { reason } }) as const;
+    await pg.db.transaction((tx) =>
+      appendTurnLines(tx, { job: id, turn: c.turn }, [
+        { kind: "event", seq: 1, event: request("first try") },
+        { kind: "event", seq: 2, event: request(`  bun test was killed at 4 GB ${"x".repeat(1_200)}`) },
+      ]),
+    );
+    const done = { type: turnEnded, source, payload: { turn_id: c.turn, outcome: "done", last_seq: 2, cost_usd: null, reason: "agent_request" } };
+    await pg.db.transaction((tx) =>
+      insertEvents(tx, attemptStream(id, AttemptNumber.parse(1)), [
+        { type: sandboxReserved, source, payload: { name: "fx-asked", recipe_hash: null, plan: "2c-4g" } },
+        { type: turnStarted, source, payload: { turn_id: c.turn, run_id: "trn-asked", sandbox_id: SandboxId.parse("sbx-asked"), deadline: new Date().toISOString() } },
+        done,
+      ]),
+    );
+    await moveStage(id, { stage: "waiting", at: new Date(Date.now() + 1_000), eventId: sandboxAskMoveId(c.turn) });
+    const question = (await row(id))?.question;
+    expect(question).toMatchObject({
+      id: sandboxQuestionId(c.turn),
+      options: ["Upgrade and start over", "Continue on this size", "Keep stopped"],
+      sandbox: { cause: "agent_request", plan: "2c-4g" },
+    });
+    expect(question?.sandbox?.reason, "trimmed and clipped").toHaveLength(SANDBOX_REASON_MAX);
+    expect(question?.sandbox?.reason?.startsWith("bun test was killed at 4 GB")).toBe(true);
+    expect(question?.text).toContain("The agent asked for a larger sandbox");
+    expect((await loadJobProgress(pg.db, id, NO_LIMIT)).question?.sandbox?.cause, "the reactor sees the agent's cause, so it keeps the sandbox").toBe("agent_request");
+    expect((await checkRebuild(pg.db)).tables.find((t) => t.table === "jobs")!.differing[id], "db:rebuild --check").toBeUndefined();
+  });
+
+  const sha = (c: string) => c.repeat(40);
+  const pushed = (turn: TurnId, over: Record<string, unknown> = {}) => ({
+    type: checkpointPushed,
+    source,
+    payload: {
+      turn_id: turn,
+      branch: "factory/fac-1-wip",
+      sha: sha("c"),
+      tree_sha: sha("d"),
+      files: 3,
+      base_sha: sha("b"),
+      worktrees: [{ branch: "factory/fac-1-wip-api", sha: sha("e"), files: 1, name: "feat/api", path: "/workspace/FAC-1/.worktrees/api" }],
+      ...over,
+    },
+  });
+
+  test("the sandbox question offers the attempt's newest restorable checkpoint, a migrate answer carries it into the retry, and db:rebuild reproduces both", async () => {
+    const c = await claimed();
+    const id = c.job;
+    const attempt = attemptStream(id, AttemptNumber.parse(1));
+    await pg.db.transaction((tx) => insertEvents(tx, attempt, [{ type: sandboxReserved, source, payload: { name: "fx-migrate", recipe_hash: null, plan: "2c-4g" } }, pushed(c.turn, { files: 1, sha: sha("a") }), pushed(c.turn), ended(c.turn, "frozen")]));
+    const [checkpointRow] = (await readStream(pg.db, attempt)).filter((e) => e.type === checkpointPushed.type).slice(-1);
+    await moveStage(id, { stage: "waiting", at: new Date(Date.now() + 1_000), eventId: sandboxAskMoveId(c.turn) });
+    const at = checkpointRow!.createdAt.toISOString();
+    const asked = { options: ["Upgrade and start over", "Upgrade and migrate the files", "Keep stopped"], sandbox: { cause: "frozen", plan: "2c-4g", checkpoint: { at, files: 3, worktrees: 1 } } };
+    expect(await row(id)).toMatchObject({ question: asked });
+    expect((await row(id))?.question?.text).toContain("3 changed files and 1 linked worktree");
+
+    const requestId = randomUUID();
+    await pg.db.transaction((tx) => insertEvents(tx, attempt, [pushed(c.turn, { sha: sha("f"), tree_sha: sha("9") })]));
+    await pg.db.transaction((tx) => insertEvents(tx, jobStream(id), [{ type: answerRecorded, source, payload: { question_id: sandboxQuestionId(c.turn), option: 1, text: "", by: "user:u1", request_id: requestId, sandbox_plan: "4c-8g" } }]));
+    const saved = { at, base_sha: sha("b"), main: { branch: "factory/fac-1-wip", sha: sha("c") }, worktrees: [{ branch: "factory/fac-1-wip-api", sha: sha("e"), name: "feat/api", path: "/workspace/FAC-1/.worktrees/api" }] };
+    const retry = { requestId, from: 1, note: null, by: "user:u1", upgrade: { from: "2c-4g", to: "4c-8g", cause: "frozen" }, migrate: saved } as const;
+    expect((await row(id))?.retry, "the checkpoint the question offered, not one pushed after it").toEqual(retry);
+    expect((await loadJobProgress(pg.db, id, NO_LIMIT)).retry, "the fold reads the same retry").toMatchObject(retry);
+
+    expect((await checkRebuild(pg.db)).tables.find((t) => t.table === "jobs")!.differing[id], "db:rebuild --check").toBeUndefined();
+    await pg.db.update(jobs).set({ question: null, retry: null }).where(eq(jobs.id, id));
+    await rebuild(pg.db);
+    expect(await row(id), "db:rebuild").toMatchObject({ question: asked, retry });
+  });
+
+  test("a newest checkpoint written before slice 5 cannot be migrated, and Upgrade and start over carries no migrate", async () => {
+    const c = await claimed();
+    const id = c.job;
+    const attempt = attemptStream(id, AttemptNumber.parse(1));
+    const { base_sha: _, ...old } = pushed(c.turn).payload;
+    await pg.db.transaction((tx) => insertEvents(tx, attempt, [{ type: sandboxReserved, source, payload: { name: "fx-old-cp", recipe_hash: null, plan: "2c-4g" } }, pushed(c.turn, { sha: sha("a") }), { type: checkpointPushed, source, payload: old }, ended(c.turn, "frozen")]));
+    await moveStage(id, { stage: "waiting", at: new Date(Date.now() + 1_000), eventId: sandboxAskMoveId(c.turn) });
+    const question = (await row(id))?.question;
+    expect(question?.options, "an older restorable checkpoint is not offered in its place").toEqual(["Upgrade and start over", "Keep stopped"]);
+    expect(question?.sandbox).not.toHaveProperty("checkpoint");
+    const requestId = randomUUID();
+    await pg.db.transaction((tx) => insertEvents(tx, jobStream(id), [{ type: answerRecorded, source, payload: { question_id: sandboxQuestionId(c.turn), option: 0, text: "", by: "user:u1", request_id: requestId, sandbox_plan: "4c-8g" } }]));
+    expect((await row(id))?.retry).not.toHaveProperty("migrate");
   });
 
   test("a sandbox failure without the frozen reason asks nothing, and an attempt reserved before plans asks with no plan", async () => {

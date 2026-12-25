@@ -1799,7 +1799,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         expect(checkpointExecs(execs).length, "the timer read the workspace more than once").toBeGreaterThan(1);
         expect(github.pushes, "one push: the later reads found the same workspace").toEqual([`factory/${key}-wip`]);
         const facts = await checkpointFacts(s);
-        expect(facts.map((f) => f.payload)).toEqual([{ turn_id: s.claimed.turn, branch: `factory/${key}-wip`, sha: expect.stringMatching(/^[0-9a-f]{40}$/), tree_sha: expect.stringMatching(/^[0-9a-f]{40}$/), files: 1, worktrees: [] }]);
+        expect(facts.map((f) => f.payload)).toEqual([{ turn_id: s.claimed.turn, branch: `factory/${key}-wip`, sha: expect.stringMatching(/^[0-9a-f]{40}$/), tree_sha: expect.stringMatching(/^[0-9a-f]{40}$/), files: 1, base_sha: expect.stringMatching(/^[0-9a-f]{40}$/), worktrees: [] }]);
         const taken = logged.filter((l) => l.msg === "checkpoint").map((l) => l.fields?.taken);
         expect(taken.filter((t) => t === "pushed")).toHaveLength(1);
         expect(taken.slice(taken.indexOf("pushed") + 1).length, "later checkpoints found the same workspace").toBeGreaterThan(0);
@@ -1857,6 +1857,52 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         expect(await runTurn(s.deps, s.claimed.turn, run("trn-no-checkpoints"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
         expect(checkpointExecs(execs)).toEqual([]);
         expect(await checkpointFacts(s)).toEqual([]);
+      },
+      TIMEOUT,
+    );
+
+    const LARGER_SANDBOX_FIXTURE = `${REPO_ROOT}packages/testing/fixtures/acp/claude-0.110.1-larger-sandbox.acp.jsonl`;
+    /** The recorded turn, but its agent calls request_larger_sandbox where it called request_pr. No timer checkpoint fires. */
+    async function askingScenario(over: Partial<TurnDeps>) {
+      const s = await editingScenario({ timings: { ...CHECKPOINT_TIMINGS, checkpoint: { intervalMs: 10 * 60_000, timeoutMs: 300 } }, ...over });
+      s.deps.sandboxEnv = { ...s.deps.sandboxEnv, FACTORY_AGENT_COMMAND: JSON.stringify(["bash", "-c", `echo $$ >> '${s.marker}'; FAKE_ACP_DELAY_MS=40 exec bun '${FAKE_ACP_AGENT}' '${LARGER_SANDBOX_FIXTURE}'`]) };
+      return s;
+    }
+
+    test(
+      "an agent that asks for a larger sandbox ends its turn done agent_request after one final checkpoint, waits on the sandbox question, opens no PR and keeps its sandbox",
+      async () => {
+        const github = recording();
+        const s = await askingScenario({ checkpoints: github.checkpoints });
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-ask-larger"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        const attempt = await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt));
+        const ended = attempt.filter((e) => e.type === "turn.ended");
+        expect(ended.map((e) => e.payload)).toEqual([{ turn_id: s.claimed.turn, outcome: "done", last_seq: expect.any(Number), cost_usd: expect.anything(), reason: "agent_request" }]);
+        const types = attempt.map((e) => e.type);
+        expect(types.filter((t) => t === "checkpoint.pushed"), "the final checkpoint saved the live files").toHaveLength(1);
+        expect(types.indexOf("checkpoint.pushed")).toBeLessThan(types.indexOf("turn.ended"));
+        expect(types).not.toContain("pr.dispatched");
+        expect(s.deps.tasks.starts.map((t) => t.task)).not.toContain("openPr");
+        const [job] = await pg.db.select().from(schema.jobs).where(eq(schema.jobs.id, s.claimed.job));
+        expect(job).toMatchObject({ stage: "waiting", question: { sandbox: { cause: "agent_request", reason: "bun test was killed by the kernel: out of memory at 4 GB while building the site." } } });
+        expect(job?.question?.options).toContain("Continue on this size");
+        expect(await liveSandboxes(s), "runTurn leaves the sandbox for Continue on this size").toHaveLength(1);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a final checkpoint that hangs is cut by its timeout and the turn still ends agent_request",
+      async () => {
+        const { logged, log } = logging();
+        const stuck = recording(() => new Promise(() => {}));
+        const s = await askingScenario({ checkpoints: stuck.checkpoints, log });
+        const started = Date.now();
+        expect(await runTurn(s.deps, s.claimed.turn, run("trn-ask-larger-hangs"))).toEqual({ turnId: s.claimed.turn, outcome: "done" });
+        expect(Date.now() - started).toBeLessThan(20_000);
+        expect(logged.some((l) => l.msg === "the checkpoint timed out; the next one tries again")).toBe(true);
+        const ended = (await readStream(pg.db, attemptStream(s.claimed.job, s.claimed.attempt))).filter((e) => e.type === "turn.ended");
+        expect(ended.map((e) => (e.payload as { reason?: string }).reason)).toEqual(["agent_request"]);
       },
       TIMEOUT,
     );

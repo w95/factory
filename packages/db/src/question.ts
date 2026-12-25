@@ -1,14 +1,14 @@
-import { type Question, QuestionId, SANDBOX_QUESTION_CAUSES, SandboxPlan, TurnId } from "@factory/core";
+import { type Question, QuestionId, SANDBOX_CHOICES, SandboxQuestion, TurnId } from "@factory/core";
 import { z } from "zod";
 
 export const QuestionRow = z.strictObject({
   id: QuestionId,
   source: z.enum(["agent", "factory"]),
   text: z.string(),
-  options: z.array(z.string()).max(3),
+  options: z.array(z.string()).max(SANDBOX_CHOICES.length),
   turn: TurnId,
   asked_at: z.iso.datetime({ offset: true }),
-  sandbox: z.strictObject({ cause: z.enum(SANDBOX_QUESTION_CAUSES), plan: SandboxPlan.nullable() }).optional(),
+  sandbox: SandboxQuestion.optional(),
 });
 export type QuestionRow = z.infer<typeof QuestionRow>;
 
@@ -19,7 +19,7 @@ export const questionRow = (q: Question): QuestionRow => ({
   options: [...q.options],
   turn: q.turn,
   asked_at: q.askedAt.toISOString(),
-  ...(q.sandbox && { sandbox: { cause: q.sandbox.cause, plan: q.sandbox.plan } }),
+  ...(q.sandbox && { sandbox: q.sandbox }),
 });
 
 export function questionOf(row: unknown): Question | null {

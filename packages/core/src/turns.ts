@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ControlId, controlKindOf } from "./controls";
 import { type AttemptNumber, type JobId, type RepoFullName, type SandboxId, TurnId } from "./ids";
-import { QuestionId } from "./questions";
+import { QuestionId, type SandboxQuestionCause } from "./questions";
 import type { RecipeHash } from "./recipe";
 import type { SandboxPlan } from "./sandbox-plan";
 import type { FactoryCause, Stage } from "./stages";
@@ -98,13 +98,23 @@ export const OUTCOMES = {
   interrupted: { state: "cancelled", failsJobWith: null },
 } as const satisfies { [O in TurnOutcome]: { state: "done" | "cancelled" | "failed"; failsJobWith: Extract<FactoryCause, "turn_failed" | "stop"> | null } };
 
-/** Why a turn ended, beyond its outcome. `frozen`: the sandbox stopped answering, which runTurn found by probing it. */
-export const TURN_END_REASONS = ["frozen"] as const;
+/**
+ * Why a turn ended, beyond its outcome. `frozen`: the sandbox stopped answering, which runTurn found by probing it.
+ * `agent_request`: the turn ended done after the agent called request_larger_sandbox.
+ */
+export const TURN_END_REASONS = ["frozen", "agent_request"] as const;
 export const TurnEndReason = z.enum(TURN_END_REASONS);
 export type TurnEndReason = z.infer<typeof TurnEndReason>;
 
-/** A frozen sandbox is the size's fault more often than the agent's, so a person picks a larger one or keeps the job stopped. */
-export const asksSandboxQuestion = (outcome: TurnOutcome, reason: TurnEndReason | null | undefined): boolean => outcome === "failed_sandbox" && reason === "frozen";
+/**
+ * A frozen sandbox is the size's fault more often than the agent's, so a person picks a larger one or keeps the job stopped.
+ * An agent that asked for a larger sandbox and then ended its turn asks the same person the same question.
+ */
+export const asksSandboxQuestion = (outcome: TurnOutcome, reason: TurnEndReason | null | undefined): boolean =>
+  (outcome === "failed_sandbox" && reason === "frozen") || (outcome === "done" && reason === "agent_request");
+
+/** The sandbox question's cause for a turn end that asks it. */
+export const sandboxQuestionCauseOf = (reason: TurnEndReason): SandboxQuestionCause => reason;
 
 export type TurnEndMove = { stage: "failed"; cause: Extract<FactoryCause, "turn_failed" | "stop"> } | { stage: "waiting"; cause: Extract<FactoryCause, "sandbox"> };
 
@@ -114,6 +124,10 @@ export function turnEndMove(outcome: TurnOutcome, reason: TurnEndReason | null |
   const cause = OUTCOMES[outcome].failsJobWith;
   return cause && { stage: "failed", cause };
 }
+
+/** The reason end_turn records from the turn's own lines: a done turn whose agent asked for a larger sandbox. */
+export const endReasonOf = (outcome: TurnOutcome, turn: Pick<TurnProgress["turn"], "sandboxRequest">): TurnEndReason | null =>
+  outcome === "done" && turn.sandboxRequest ? "agent_request" : null;
 
 export function outcomeOf(finished: { stop: StopReason; stoppedBy: string | null }): TurnOutcome {
   switch (finished.stop) {
@@ -174,6 +188,10 @@ export interface TurnProgress {
     prSettled: boolean;
     lastReport: Stage | null;
     baseRefresh: { sha: string } | null;
+    /** The turn's newest larger_sandbox.requested line. */
+    sandboxRequest: { seq: number; reason: string } | null;
+    /** The reason its turn.ended recorded. Null while the turn runs, and when the end recorded none. */
+    endReason: TurnEndReason | null;
   };
 }
 
@@ -185,11 +203,12 @@ export type TurnStep =
   | { kind: "refresh_base"; sandboxId: SandboxId }
   | { kind: "start_turn"; sandboxId: SandboxId }
   | { kind: "follow"; sandboxId: SandboxId; after: number; deadline: Date }
-  | { kind: "end_turn"; outcome: TurnOutcome }
+  | { kind: "end_turn"; outcome: TurnOutcome; reason: TurnEndReason | null }
   | { kind: "dispatch_pr"; requestSeq: number | null }
   | { kind: "finished"; outcome: TurnOutcome };
 
-export const turnOpensPr = (turn: Pick<TurnProgress["turn"], "lastReport">) => turn.lastReport !== "waiting";
+/** A turn that reported waiting, or that ended asking for a larger sandbox, opens no PR. */
+export const turnOpensPr = (turn: Pick<TurnProgress["turn"], "lastReport" | "endReason">) => turn.lastReport !== "waiting" && turn.endReason !== "agent_request";
 
 export function nextTurnStep(p: TurnProgress): TurnStep {
   const { turn, sandbox } = p;
@@ -198,12 +217,15 @@ export function nextTurnStep(p: TurnProgress): TurnStep {
     const wantsPr = outcome === "done" && !turn.prSettled && turnOpensPr(turn);
     return wantsPr ? { kind: "dispatch_pr", requestSeq: turn.prRequestSeq } : { kind: "finished", outcome };
   }
-  if (turn.finished) return { kind: "end_turn", outcome: outcomeOf(turn.finished) };
+  if (turn.finished) {
+    const outcome = outcomeOf(turn.finished);
+    return { kind: "end_turn", outcome, reason: endReasonOf(outcome, turn) };
+  }
   if (sandbox.state === "none") return { kind: "reserve_sandbox", name: sandbox.name };
   if (sandbox.state === "reserved") return { kind: "attach_sandbox", name: sandbox.name };
   if (!p.workspace) return { kind: "prepare_workspace", sandboxId: sandbox.sandboxId };
   if (p.setup.state === "pending") return { kind: "setup_workspace", sandboxId: sandbox.sandboxId, recipe: p.setup.recipe };
-  if (p.setup.state === "failed") return { kind: "end_turn", outcome: "failed_setup" };
+  if (p.setup.state === "failed") return { kind: "end_turn", outcome: "failed_setup", reason: null };
   if (turn.life.phase === "pending") {
     if (turn.kind === "conflict" && !turn.baseRefresh) return { kind: "refresh_base", sandboxId: sandbox.sandboxId };
     return { kind: "start_turn", sandboxId: sandbox.sandboxId };

@@ -8,7 +8,7 @@ import { COMMAND_POLL_MS, COMMAND_STOP_DEADLINE_MS, CommandId, type OpenCommand 
 import { originOf } from "./takeover";
 import type { MainObservation } from "./watch";
 import type { RunStatus } from "./dispatch";
-import { agentQuestionId, type Answer, factoryQuestionId, type Question, SANDBOX_OPTION, sandboxQuestion } from "./questions";
+import { agentQuestionId, type Answer, factoryQuestionId, type Question, sandboxQuestion } from "./questions";
 import { type BranchPr, type ControlState, decideEffects, decideRetry, loopReasons, STOPPED_MERGE, wantedComment, JOB_LIMITS, type JobProgress, type JobStep, GITHUB_READS, type MergeView, OBSERVE_MAIN_GETS, EFFECT_GETS, MERGEABILITY_POLL, type PrView, type RunMemory, nextJobStep, type TurnView } from "./job-steps";
 import { MAX_ATTEMPTS, RetryRecord, retryRecordOf } from "./retry";
 import { RETIRED_CAUSES, sandboxAskMoveId, sandboxKeptStoppedMoveId, STAGE_TRANSITIONS, type StoredCause } from "./stages";
@@ -1415,7 +1415,7 @@ describe("the sandbox question", () => {
     progress({ job: { stage: "waiting", stageCause: "sandbox", stageEventId: sandboxAskMoveId(turnId) }, question, attempt: { turns: [frozenTurn], released: true }, spend: { usd: 1, jobUsd: 1 }, ...over });
   const answered = (answer: Omit<Answer, "questionId" | "by">, over: Over = {}) => waiting({ intents: { answers: new Map([[question.id, { questionId: question.id, by: "user:u1", ...answer }]]) }, ...over });
   const upgradeTo = (to: "4c-8g" | "8c-16g", over: Over = {}) =>
-    answered({ option: SANDBOX_OPTION.upgrade, text: "", sandboxPlan: to }, { retry: { requestId, from: AttemptNumber.parse(1), note: null, by: "user:u1", at: after(60_000), upgrade: { from: "2c-4g", to } }, ...over });
+    answered({ option: 0, text: "", sandboxPlan: to }, { retry: { requestId, from: AttemptNumber.parse(1), note: null, by: "user:u1", at: after(60_000), upgrade: { from: "2c-4g", to } }, ...over });
   const planSaved: RunMemory = { ...fresh, repoPlans: new Set([requestId]) };
 
   test("the frozen sandbox is released while the job waits, before any answer, and once released nothing else uses it", () => {
@@ -1428,11 +1428,11 @@ describe("the sandbox question", () => {
   });
 
   test("decideQuestion never turns the sandbox question into an answer turn", () => {
-    expect(steps.decideQuestion(answered({ option: SANDBOX_OPTION.keepStopped, text: "" }), fresh, now)).toBeNull();
+    expect(steps.decideQuestion(answered({ option: 1, text: "" }), fresh, now)).toBeNull();
   });
 
   test("Keep stopped fails the job with one move keyed by the question", () => {
-    const kept = answered({ option: SANDBOX_OPTION.keepStopped, text: "" });
+    const kept = answered({ option: 1, text: "" });
     const step = nextJobStep(kept, fresh, now);
     expect(step).toEqual({ kind: "record", fact: { kind: "kept_stopped", question: question.id } });
     expect(nextJobStep(kept, fresh, now), "a repeated run decides the same").toEqual(step);
@@ -1470,8 +1470,70 @@ describe("the sandbox question", () => {
     expect(nextJobStep(upgradeTo("4c-8g", { retry: null }), planSaved, now)).toEqual({ kind: "record", fact: { kind: "kept_stopped", question: question.id } });
   });
 
+  test("migrate opens the next attempt like an upgrade, with the checkpoint on its record", () => {
+    const saved = { at: stageAt.toISOString(), base_sha: "b".repeat(40), main: { branch: "factory/d-j1-wip", sha: "c".repeat(40) }, worktrees: [] };
+    const checkpointed = sandboxQuestion(turnId, { cause: "frozen", plan: "2c-4g", checkpoint: { at: saved.at, files: 2, worktrees: 0 } }, stageAt);
+    const p = waiting({
+      question: checkpointed,
+      intents: { answers: new Map([[checkpointed.id, { questionId: checkpointed.id, by: "user:u1", option: 1, text: "", sandboxPlan: "4c-8g" }]]) },
+      retry: { requestId, from: AttemptNumber.parse(1), note: null, by: "user:u1", at: after(60_000), upgrade: { from: "2c-4g", to: "4c-8g", cause: "frozen" }, migrate: saved },
+    });
+    expect(steps.decideSandboxAnswer(p, planSaved, now), "decideRetry's, as for start over").toBeNull();
+    expect(nextJobStep(p, planSaved, now)).toMatchObject({ kind: "record", fact: { kind: "attempt_opened", record: { of: 1, upgrade: { to: "4c-8g", cause: "frozen" }, migrate: saved } } });
+  });
+
+  describe("the agent's request for a larger sandbox", () => {
+    const reason = "bun test was killed at 4 GB";
+    const asked = sandboxQuestion(turnId, { cause: "agent_request", plan: "2c-4g", reason }, stageAt);
+    const doneTurn = turn({ state: "done", outcome: "done", pr: "none" });
+    const agentWaiting = (answer: Omit<Answer, "questionId" | "by"> | null, over: Over = {}) =>
+      waiting({
+        question: asked,
+        attempt: { turns: [doneTurn], released: false },
+        ...(answer && { intents: { answers: new Map([[asked.id, { questionId: asked.id, by: "user:u1", ...answer }]]) } }),
+        ...over,
+      });
+    const continueOption = asked.options.indexOf("Continue on this size");
+    const prChecked: RunMemory = { ...fresh, checkedPrDispatch: new Set([turnId]) };
+
+    test("its sandbox is kept while the job waits for the answer", () => {
+      expect(nextJobStep(agentWaiting(null), prChecked, now)).toEqual({ kind: "wait", until: null, on: "answer" });
+    });
+
+    test("Continue on this size resumes the same sandbox with an answer turn that says the request was declined", () => {
+      const step = nextJobStep(agentWaiting({ option: continueOption, text: "run one package at a time" }), prChecked, now);
+      expect(step).toMatchObject({ kind: "request_turn", kindOf: "answer", cause: { kind: "answer", question: asked.id }, move: { stage: "queued", eventId: `resume:${asked.id}` } });
+      const prompt = step?.kind === "request_turn" ? step.prompt : "";
+      expect(prompt).toContain("You asked for a larger sandbox. The owner declined: continue on this sandbox, at its current size (2 CPU, 4 GB).");
+      expect(prompt).toContain("> run one package at a time");
+      expect(prompt).toContain("Do not call request_larger_sandbox again");
+      expect(nextJobStep(agentWaiting({ option: continueOption, text: "" }), prChecked, now), "a repeated run decides the same").toMatchObject({ kind: "request_turn", move: { eventId: `resume:${asked.id}` } });
+      expect(nextJobStep(agentWaiting({ option: continueOption, text: "" }, { capacity: "full" }), prChecked, now), "at capacity it polls for a slot").toEqual({ kind: "wait", until: new Date(now.getTime() + JOB_LIMITS.slotPollMs), on: "slot" });
+    });
+
+    test("an upgrade releases the kept sandbox before the new attempt opens", () => {
+      const upgrade = agentWaiting(
+        { option: asked.options.indexOf("Upgrade and start over"), text: "", sandboxPlan: "4c-8g" },
+        { retry: { requestId, from: AttemptNumber.parse(1), note: null, by: "user:u1", at: after(60_000), upgrade: { from: "2c-4g", to: "4c-8g", cause: "agent_request", reason } } },
+      );
+      expect(nextJobStep(upgrade, { ...prChecked, repoPlans: planSaved.repoPlans }, now)).toEqual({ kind: "release", sandboxId });
+    });
+
+    test("Keep stopped fails the job, as on a frozen sandbox", () => {
+      expect(nextJobStep(agentWaiting({ option: asked.options.indexOf("Keep stopped"), text: "" }), prChecked, now)).toEqual({ kind: "record", fact: { kind: "kept_stopped", question: asked.id } });
+    });
+
+    test("an upgrade's new attempt carries the agent's cause and reason into its start prompt", () => {
+      const record = RetryRecord.parse({ ...retryRecordOf(upgradeTo("4c-8g"), null), upgrade: { from: "2c-4g", to: "4c-8g", cause: "agent_request", reason } });
+      const opened = progress({ job: { stage: "queued" }, attempt: { n: AttemptNumber.parse(2), retryRecord: record, turns: [] } });
+      const step = nextJobStep(opened, fresh, now);
+      expect(step).toMatchObject({ kind: "request_turn", kindOf: "start" });
+      expect(step?.kind === "request_turn" ? step.prompt : "").toContain(`The agent of the previous run asked for a larger sandbox than its 2 CPU, 4 GB. Its reason: "${reason}".`);
+    });
+  });
+
   test("a running turn or an open command holds the decision", () => {
-    expect(steps.decideSandboxAnswer(answered({ option: SANDBOX_OPTION.keepStopped, text: "" }, { attempt: { turns: [turn({ state: "running" })] } }), fresh, now)).toBeNull();
+    expect(steps.decideSandboxAnswer(answered({ option: 1, text: "" }, { attempt: { turns: [turn({ state: "running" })] } }), fresh, now)).toBeNull();
   });
 });
 

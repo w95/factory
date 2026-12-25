@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/events/catalog.ts@21ce196
-import { AttachmentMetas, MCP_LIMITS, McpServerName, MEMORY_RUNTIMES, ActorId, ComputeRate, SandboxPlan, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnEndReason, TurnId, TurnKind, TurnOutcome, turnPrompt, isSandboxQuestionId, SANDBOX_OPTION, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
+import { AttachmentMetas, MCP_LIMITS, McpServerName, MEMORY_RUNTIMES, ActorId, ComputeRate, SandboxPlan, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnEndReason, TurnId, TurnKind, TurnOutcome, turnPrompt, isSandboxQuestionId, SANDBOX_CHOICES, CheckpointBranchName, CHECKPOINT_WORKTREES_MAX, WORKTREE_NAME_MAX, WORKTREE_PATH_MAX, WorkspaceRestore, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
 import { z } from "zod";
 import { defineEvent } from "./define";
 import { ID_MAX, MODEL_MAX, TEXT_MAX, TITLE_MAX } from "./limits";
@@ -105,11 +105,12 @@ const credential = z.enum(CREDENTIAL_SOURCES);
 
 export const sandboxAttached = defineEvent("attempt", "sandbox.attached", 1, z.strictObject({ name: sandboxName, sandbox_id: SandboxId, snapshot_id: SnapshotId, credential: credential.optional() }));
 
+/** `restore`: set only in an attempt opened by Upgrade and migrate the files, saying what prepare_workspace restored. */
 export const workspacePrepared = defineEvent(
   "attempt",
   "workspace.prepared",
   1,
-  z.strictObject({ path: z.string().min(1).max(300), base_sha: sha, mode: z.enum(["scratch", "clone"]) }),
+  z.strictObject({ path: z.string().min(1).max(300), base_sha: sha, mode: z.enum(["scratch", "clone"]), restore: WorkspaceRestore.optional() }),
 );
 
 /** The pinned recipe's setup ran in the attempt's sandbox. A failure names its step and keeps the scrubbed end of the log. */
@@ -270,13 +271,14 @@ export const prOpened = defineEvent(
 
 export const prPushing = defineEvent("attempt", "pr.pushing", 1, z.strictObject({ turn_id: TurnId, head_sha: sha, base_sha: sha.optional() }));
 
-export const CHECKPOINT_WORKTREES_MAX = 50;
-const checkpointBranchName = z.string().regex(/^factory\/[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/, "expected factory/<key>-wip");
+export { CHECKPOINT_WORKTREES_MAX };
 
 /**
  * A running turn's workspace was saved to GitHub as one commit on base, on the job's -wip branch, with each linked worktree
- * on its own -wip-<slug> branch. `sha` and `tree_sha` are null when only worktrees changed. Written only by recordCheckpoint,
- * keyed `checkpoint:<turn>:<tree sha>` with the worktrees' tree shas folded in.
+ * on its own -wip-<slug> branch. `sha` and `tree_sha` are null when only worktrees changed. `base_sha`: the commit every
+ * saved commit sits on. Per worktree, `name` is its own branch and `path` its directory in the sandbox. Rows written before
+ * slice 5 have no `base_sha`, `name` or `path`, and cannot be migrated. Written only by recordCheckpoint, keyed
+ * `checkpoint:<turn>:<tree sha>` with the worktrees' tree shas folded in.
  */
 export const checkpointPushed = defineEvent(
   "attempt",
@@ -284,25 +286,40 @@ export const checkpointPushed = defineEvent(
   1,
   z.strictObject({
     turn_id: TurnId,
-    branch: checkpointBranchName,
+    branch: CheckpointBranchName,
     sha: sha.nullable(),
     tree_sha: sha.nullable(),
     files: count,
-    worktrees: z.array(z.strictObject({ branch: checkpointBranchName, sha, files: count })).max(CHECKPOINT_WORKTREES_MAX),
+    base_sha: sha.optional(),
+    worktrees: z
+      .array(
+        z.strictObject({
+          branch: CheckpointBranchName,
+          sha,
+          files: count,
+          name: z.string().min(1).max(WORKTREE_NAME_MAX).optional(),
+          path: z.string().min(1).max(WORKTREE_PATH_MAX).optional(),
+        }),
+      )
+      .max(CHECKPOINT_WORKTREES_MAX),
   }),
 );
 
 export const prFailed = defineEvent("attempt", "pr.failed", 1, z.strictObject({ turn_id: TurnId, reason: StoredPrFailure, detail: z.string().max(TITLE_MAX) }));
 
-/** `sandbox_plan`: the size picked for "Upgrade and start over" on the sandbox question. Rows written before it existed have none. */
+/**
+ * `sandbox_plan`: the size picked for either upgrade on the sandbox question. Which choice `option` picked is read from
+ * the label at that index of the question's options, so this checks only that a size goes with an option of the sandbox
+ * question; recordAnswer checks the choice. Rows written before it existed have none.
+ */
 export const answerRecorded = defineEvent(
   "job",
   "answer.recorded",
   1,
   z
-    .strictObject({ question_id: QuestionId, option: z.number().int().min(0).max(2).nullable(), text: z.string().max(ANSWER_TEXT_MAX), by: name, request_id: z.uuid(), sandbox_plan: SandboxPlan.optional() })
+    .strictObject({ question_id: QuestionId, option: z.number().int().min(0).max(SANDBOX_CHOICES.length - 1).nullable(), text: z.string().max(ANSWER_TEXT_MAX), by: name, request_id: z.uuid(), sandbox_plan: SandboxPlan.optional() })
     .refine((a) => a.option !== null || a.text.trim() !== "", "an answer needs an option or text")
-    .refine((a) => a.sandbox_plan === undefined || (isSandboxQuestionId(a.question_id) && a.option === SANDBOX_OPTION.upgrade), "a sandbox size answers only the sandbox question's upgrade"),
+    .refine((a) => a.sandbox_plan === undefined || (isSandboxQuestionId(a.question_id) && a.option !== null), "a sandbox size answers only an option of the sandbox question"),
 );
 
 export const prRetryRequested = defineEvent("job", "pr_retry.requested", 1, z.strictObject({ turn_id: TurnId, by: name, request_id: id }));

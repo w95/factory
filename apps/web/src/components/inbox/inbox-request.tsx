@@ -23,6 +23,7 @@ import { FAILURE_TEXT, formatAge, outcomeText, retryWaitOf } from "../../live/fo
 import { memoryNoteText } from "../../live/memory-limit-text";
 import { repoSettingsPath } from "../repos/open-param";
 import { keyLabel, KEYS } from "../palette/shortcuts";
+import { keptStoppedOnRequest } from "../jobs/job-status";
 import { KIND, reasonOf, shortcutsOf, TONE_TINT, toneOf } from "./inbox-meta";
 
 const press = "transition-[scale,box-shadow,background-color] duration-150 ease-out active:scale-[0.97]";
@@ -41,7 +42,7 @@ const isFailureCause = (cause: string | null): cause is FailureCause => (FAILURE
 /** Says what the chip says: a stopped job reads "Stopped" even though stopping interrupted or cancelled its turn. */
 function failedDetail(card: BoardCard): string {
   if (card.stageCause === "stop") return `${FAILURE_TEXT.stop}.`;
-  if (card.stageCause === "sandbox") return `${FAILURE_TEXT.sandbox}, and the job was kept stopped. Retry job starts a new attempt on the repository's sandbox size.`;
+  if (card.stageCause === "sandbox") return `${keptStoppedOnRequest(card) ? "The agent asked for a larger sandbox" : FAILURE_TEXT.sandbox}, and the job was kept stopped. Retry job starts a new attempt on the repository's sandbox size.`;
   if (card.attention?.kind === "failed") {
     const { setup } = card.attention;
     if (setup) return `The repository's setup failed: ${setup.step}${setup.exitCode === null ? "" : ` (exit ${setup.exitCode})`}. The job page has the details.`;

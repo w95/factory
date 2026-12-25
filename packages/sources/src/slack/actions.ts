@@ -1,4 +1,4 @@
-import { AttemptNumber, type BoardCard, cleanText, INBOX_ACTIONS, type InboxAction, type InboxItem, type ItemKey, parseSandboxAnswer, sandboxDecisionOf, sandboxRefusalText, SANDBOX_UNCLEAR_TEXT } from "@factory/core";
+import { AttemptNumber, type BoardCard, cleanText, INBOX_ACTIONS, type InboxAction, type InboxItem, type ItemKey, parseSandboxAnswer, sandboxDecisionOf, sandboxRefusalText, sandboxUnclearText } from "@factory/core";
 import type { Intent } from "@factory/db";
 import { clip } from "@factory/events";
 import { uuidOf } from "../ids";
@@ -92,9 +92,10 @@ export function slackIntent(press: SlackPress, card: BoardCard, itemKey: ItemKey
       if (attention?.kind !== "question") return { kind: "refused", message: "This job has no open question any more." };
       if (press.option === null && !text) return { kind: "refused", message: "Write an answer, then press Enter." };
       if (attention.sandbox) {
-        const answer = press.option === null ? parseSandboxAnswer(attention.sandbox, text) : { option: press.option, text, decision: sandboxDecisionOf(attention.sandbox, { option: press.option, text }) };
+        const asked = { options: attention.options, sandbox: attention.sandbox };
+        const answer = press.option === null ? parseSandboxAnswer(asked, text) : { option: press.option, text, decision: sandboxDecisionOf(asked, { option: press.option, text }) };
         if (answer.decision.kind === "refused") return { kind: "refused", message: sandboxRefusalText(answer.decision.reason, attention.sandbox.plan, answer.decision.plan) };
-        if (answer.decision.kind === "unclear") return { kind: "refused", message: SANDBOX_UNCLEAR_TEXT };
+        if (answer.decision.kind === "unclear") return { kind: "refused", message: sandboxUnclearText(asked) };
         return { kind: "intent", intent: { kind: "answer", questionId: attention.id, option: answer.option, text: answer.text, requestId } };
       }
       return { kind: "intent", intent: { kind: "answer", questionId: attention.id, option: press.option, text, requestId } };

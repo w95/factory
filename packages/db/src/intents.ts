@@ -1,4 +1,4 @@
-import { type Actor, type ActorId, type Answer, AttemptNumber, type BoardRow, boardCard, clipText, COMMAND_LIMITS, scrubText, mergeIdOf, type ControlReason, type ControlRequest, controlIdOf, handBackSteer, type ItemKey, type JobActions, type JobId, jobActions, MESSAGE_TEXT_MAX, type No, parseActor, type Question, type QuestionId, SANDBOX_OPTION, sandboxDecisionOf, type SandboxPlan, type Stage, stopKey, type TaskStarter, type TurnId } from "@factory/core";
+import { type Actor, type ActorId, type Answer, AttemptNumber, type BoardRow, boardCard, clipText, COMMAND_LIMITS, scrubText, mergeIdOf, type ControlReason, type ControlRequest, controlIdOf, handBackSteer, type ItemKey, type JobActions, type JobId, jobActions, MESSAGE_TEXT_MAX, type No, parseActor, type Question, type QuestionId, sandboxDecisionOf, sandboxOptionIndex, type SandboxPlan, type SandboxRefusal, type Stage, stopKey, type TaskStarter, type TurnId } from "@factory/core";
 import { answerRecorded, attemptIfLater, attemptRetryRequested, attentionDismissed, commandRequested, controlRequested, driverChanged, mergeApproved, prRetryRequested, revertRetryRequested } from "@factory/events";
 import { and, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -53,8 +53,11 @@ export type IntentRefusal =
   | { refusal: "question_closed" }
   | { refusal: "not_an_option" }
   | { refusal: "already_answered"; answer: Answer }
-  /** The sandbox question's upgrade asks for a size no larger than the one the attempt ran on (`current`), or there is none larger. */
-  | { refusal: "sandbox_not_larger" | "sandbox_largest"; current: SandboxPlan | null; picked: SandboxPlan | null }
+  /**
+   * The sandbox question's upgrade asks for a size no larger than the one the attempt ran on (`current`), or there is none
+   * larger; migrate has no checkpoint to restore; continue is not offered on a frozen sandbox.
+   */
+  | { refusal: "sandbox_not_larger" | "sandbox_largest" | "sandbox_no_checkpoint" | "sandbox_continue_not_offered"; current: SandboxPlan | null; picked: SandboxPlan | null }
   /** A text answer to the sandbox question that picks neither option. */
   | { refusal: "sandbox_unclear" }
   | { refusal: "no_control"; stage: Stage }
@@ -389,21 +392,22 @@ export async function questionAnswered(db: Queryable, job: JobId, questionId: st
   return first !== undefined;
 }
 
-const SANDBOX_REFUSAL = { not_larger: "sandbox_not_larger", largest: "sandbox_largest" } as const;
+const SANDBOX_REFUSAL = { not_larger: "sandbox_not_larger", largest: "sandbox_largest", no_checkpoint: "sandbox_no_checkpoint", continue_not_offered: "sandbox_continue_not_offered" } as const satisfies Record<SandboxRefusal, string>;
 
 /**
  * The payload of an answer, or why the sandbox question refuses it. An upgrade always names the exact size it starts the new
  * attempt on, the next size up when the person picked none.
  */
-function answerPayload(open: Pick<Question, "sandbox">, intent: Extract<Intent, { kind: "answer" }>, by: ActorId): z.input<typeof answerRecorded.payload> | ({ ok: false } & IntentRefusal) {
+function answerPayload(open: Pick<Question, "sandbox" | "options">, intent: Extract<Intent, { kind: "answer" }>, by: ActorId): z.input<typeof answerRecorded.payload> | ({ ok: false } & IntentRefusal) {
   const base = { question_id: intent.questionId, option: intent.option, text: intent.text, by, request_id: intent.requestId };
   if (!open.sandbox) return intent.sandboxPlan === undefined ? base : { ok: false, refusal: "not_an_option" };
-  const decision = sandboxDecisionOf(open.sandbox, intent);
+  const decision = sandboxDecisionOf({ options: open.options, sandbox: open.sandbox }, intent);
   switch (decision.kind) {
     case "keep_stopped":
+    case "continue":
       return intent.sandboxPlan === undefined ? base : { ok: false, refusal: "not_an_option" };
     case "upgrade":
-      return { ...base, option: SANDBOX_OPTION.upgrade, sandbox_plan: decision.plan };
+      return { ...base, option: sandboxOptionIndex(open, decision.migrate ? "migrate" : "start_over") ?? intent.option, sandbox_plan: decision.plan };
     case "refused":
       return { ok: false, refusal: SANDBOX_REFUSAL[decision.reason], current: open.sandbox.plan, picked: decision.plan };
     case "unclear":

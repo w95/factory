@@ -36,6 +36,21 @@ describe("a job whose sandbox stopped answering", () => {
   });
 });
 
+describe("a job whose agent asked for a larger sandbox", () => {
+  const options = ["Upgrade and start over", "Continue on this size", "Keep stopped"];
+  const question = { kind: "question", id: "q:turn_asked:sandbox", text: "The agent asked for a larger sandbox.", options, sandbox: { cause: "agent_request", plan: "2c-4g", reason: "The build runs out of memory." } } as const;
+  const waiting = { stage: "waiting", stageCause: "sandbox", attention: question, ci: null, evidence: null, live: null } as unknown as BoardCard;
+
+  test("reads Wants a larger sandbox while it waits, and names Continue among the choices", () => {
+    expect(reasonOf({ key: ItemKey.parse("question:x"), kind: "question", since: new Date(0), card: waiting })).toBe("Wants a larger sandbox");
+    expect(statusOf(waiting)).toEqual({ label: "Wants a larger sandbox", line: "Wants a larger sandbox · Upgrade, continue or keep stopped", tone: "primary", busy: false });
+  });
+
+  test("reads Kept stopped once Keep stopped failed it, since its turn ended done and left no failed turn", () => {
+    expect(reasonOf(failedItem({ stage: "failed", stageCause: "sandbox", attention: null }))).toBe("Kept stopped");
+  });
+});
+
 describe("the card's Y and N", () => {
   const item = (kind: InboxItem["kind"]): InboxItem => ({ key: ItemKey.parse(`${kind}:x`), kind, since: new Date(0), card: { attention: null, stageCause: null, acts: { retryOpen: false } } as BoardCard });
   const dismissible = { dismiss: ItemKey.parse("x"), merge: { no: "not_offered" }, retryJob: { no: "not_offered" }, retryRevert: { no: "not_offered" } } as unknown as Parameters<typeof shortcutsOf>[1];

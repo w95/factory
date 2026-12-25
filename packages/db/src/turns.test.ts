@@ -24,7 +24,7 @@ import { loadPrHandoff, recordPrResult } from "./pr";
 import { requestTurn } from "./requests";
 import { recordIntent } from "./intents";
 import { loadJobProgress, recordJobFact } from "./job-progress";
-import { endTurnUnlessDecided, loadTurnProgress, recordTurnFact, turnCostUsd, type TurnFact } from "./turns";
+import { endLostTurn, endTurnUnlessDecided, loadTurnProgress, recordTurnFact, turnCostUsd, type TurnFact } from "./turns";
 import { moveStageNow } from "./testing";
 
 const OWNER = { actor: actorOf("owner"), role: "owner" } as const;
@@ -268,6 +268,29 @@ describeDb("turn storage on Postgres", () => {
         expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), { kind: "turn_ended", outcome, lastSeq: 0, costUsd: null, ...(reason && { reason }) })).toBe("recorded");
         expect(await endedPayload(c)).toEqual({ turn_id: c.turn, outcome, last_seq: 0, cost_usd: null });
         expect(await stageMoves(c)).toEqual([["job.stage_changed", "turn_failed", factoryEventId("turn_failed", c.turn)]]);
+      });
+
+      test("a done end after the agent asked for a larger sandbox carries agent_request and moves the job to waiting with cause sandbox", async () => {
+        const c = await claim();
+        await runUpTo(c);
+        const asked = { kind: "turn_ended", outcome: "done", lastSeq: 0, costUsd: null, reason: "agent_request" } as const;
+        expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), asked)).toBe("recorded");
+        expect(await endedPayload(c)).toEqual({ turn_id: c.turn, outcome: "done", last_seq: 0, cost_usd: null, reason: "agent_request" });
+        expect(await stageMoves(c)).toEqual([["job.stage_changed", "sandbox", sandboxAskMoveId(c.turn)]]);
+        expect((await loadTurnProgress(pg.db, c.turn)).turn.endReason).toBe("agent_request");
+      });
+
+      test("a lost turn whose driver finished after the agent asked for a larger sandbox ends with agent_request", async () => {
+        const c = await claim();
+        await runUpTo(c);
+        await ingest(c, [
+          line(1, { type: "larger_sandbox.requested", payload: { reason: "the build ran out of memory" } }),
+          line(2, { type: "driver.finished", payload: { stop: "end_turn", stopped_by: null, tokens: { input: 1, output: 2, cache_read: 0, cache_write: 0 }, error: null } }),
+        ]);
+        expect((await loadTurnProgress(pg.db, c.turn)).turn.sandboxRequest).toEqual({ seq: 1, reason: "the build ran out of memory" });
+        await endLostTurn(pg.db, c.turn, { settleMs: 0 });
+        expect(await endedPayload(c)).toMatchObject({ outcome: "done", reason: "agent_request" });
+        expect((await pg.db.select().from(jobs).where(eq(jobs.id, c.job)))[0]?.stage).toBe("waiting");
       });
 
       test("endTurnUnlessDecided says whether it wrote the end, and a second call decides nothing", async () => {

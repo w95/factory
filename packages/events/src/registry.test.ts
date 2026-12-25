@@ -59,14 +59,71 @@ describe("the attempt rule", () => {
     expect(factory.turnEnded.payload.safeParse({ ...ended, reason: "slow" }).success).toBe(false);
   });
 
-  test("an answer.recorded stored before sandbox sizes still parses, and a size answers only the sandbox question's upgrade", () => {
+  test("an answer.recorded stored before sandbox sizes still parses, and a size goes only with an option of the sandbox question", () => {
     const answer = { question_id: "q:trn_1:sandbox", option: 0, text: "", by: "user:owner", request_id: "3f1c2a8e-0000-4000-8000-000000000001" };
     expect(factory.answerRecorded.payload.parse(answer).sandbox_plan).toBeUndefined();
     expect(factory.answerRecorded.payload.parse({ ...answer, question_id: "q:trn_1:2" }).sandbox_plan).toBeUndefined();
     expect(factory.answerRecorded.payload.parse({ ...answer, sandbox_plan: "8c-16g" }).sandbox_plan).toBe("8c-16g");
-    expect(factory.answerRecorded.payload.safeParse({ ...answer, sandbox_plan: "8c-16g", option: 1 }).success).toBe(false);
+    expect(factory.answerRecorded.payload.parse({ ...answer, sandbox_plan: "8c-16g", option: 1 }).option, "migrate is the second option when offered; recordAnswer reads the label").toBe(1);
+    expect(factory.answerRecorded.payload.parse({ ...answer, option: 3 }).option, "four options when the agent asked").toBe(3);
+    expect(factory.answerRecorded.payload.safeParse({ ...answer, option: 4 }).success).toBe(false);
+    expect(factory.answerRecorded.payload.safeParse({ ...answer, sandbox_plan: "8c-16g", option: null, text: "upgrade" }).success).toBe(false);
     expect(factory.answerRecorded.payload.safeParse({ ...answer, sandbox_plan: "8c-16g", question_id: "q:trn_1:pr" }).success).toBe(false);
     expect(factory.answerRecorded.payload.safeParse({ ...answer, sandbox_plan: "3c-6g" }).success).toBe(false);
+  });
+
+  test("a turn.ended keeps the agent_request reason", () => {
+    expect(factory.turnEnded.payload.parse({ turn_id: "trn_1", outcome: "done", last_seq: 4, cost_usd: null, reason: "agent_request" }).reason).toBe("agent_request");
+  });
+
+  test("a checkpoint.pushed stored before slice 5 still parses, without base_sha, worktree names or paths", () => {
+    const wip = { branch: "factory/d-abc-wip-feature", sha: "b".repeat(40), files: 2 };
+    const old = { turn_id: "trn_1", branch: "factory/d-abc-wip", sha: "a".repeat(40), tree_sha: "c".repeat(40), files: 3, worktrees: [wip] };
+    const parsed = factory.checkpointPushed.payload.parse(old);
+    expect([parsed.base_sha, parsed.worktrees[0]?.name, parsed.worktrees[0]?.path]).toEqual([undefined, undefined, undefined]);
+    const now = factory.checkpointPushed.payload.parse({ ...old, base_sha: "d".repeat(40), worktrees: [{ ...wip, name: "feature", path: "/workspace/d-abc/.worktrees/feature" }] });
+    expect(now).toMatchObject({ base_sha: "d".repeat(40), worktrees: [{ name: "feature", path: "/workspace/d-abc/.worktrees/feature" }] });
+    expect(factory.checkpointPushed.payload.safeParse({ ...old, base_sha: "main" }).success).toBe(false);
+  });
+
+  test("an attempt.started retry carries a migrate only beside its upgrade, and one stored before slice 5 has neither", () => {
+    const retry = {
+      of: 1,
+      by: "user:owner",
+      request_id: "3f1c2a8e-0000-4000-8000-000000000001",
+      note: null,
+      failure: { cause: "sandbox", outcome: "done", at: "2026-12-26T10:00:00.000Z" },
+      pr: null,
+      spendUsd: 0,
+      keepSandboxUntil: "2026-12-29T10:00:00.000Z",
+      upgrade: { from: "2c-4g", to: "4c-8g" },
+    };
+    const migrate = {
+      at: "2026-12-26T09:50:00.000Z",
+      base_sha: "d".repeat(40),
+      main: { branch: "factory/d-abc-wip", sha: "a".repeat(40) },
+      worktrees: [{ branch: "factory/d-abc-wip-feature", sha: "b".repeat(40), name: "feature", path: "/workspace/d-abc/.worktrees/feature" }],
+    };
+    expect(factory.attemptStarted.payload.parse({ retry }).retry?.migrate).toBeUndefined();
+    const agentAsked = { ...retry, upgrade: { ...retry.upgrade, cause: "agent_request", reason: "out of memory" }, migrate };
+    expect(factory.attemptStarted.payload.parse({ retry: agentAsked }).retry).toMatchObject({ upgrade: { cause: "agent_request" }, migrate: { base_sha: "d".repeat(40) } });
+    const { upgrade: _, ...noUpgrade } = agentAsked;
+    expect(factory.attemptStarted.payload.safeParse({ retry: noUpgrade }).success, "a migrate is an upgrade's").toBe(false);
+  });
+
+  test("a workspace.prepared stored before migrates has no restore, and a restore lists every saved worktree", () => {
+    const prepared = { path: "/workspace/d-abc", base_sha: "d".repeat(40), mode: "clone" };
+    expect(factory.workspacePrepared.payload.parse(prepared).restore).toBeUndefined();
+    const restore = { main: "restored", worktrees: [{ name: "feature", path: "/workspace/d-abc/.worktrees/feature", restored: true }, { name: "x", path: "/tmp/x", restored: false, why: "outside_workspace" }] };
+    expect(factory.workspacePrepared.payload.parse({ ...prepared, restore }).restore).toEqual(restore as never);
+    expect(factory.workspacePrepared.payload.safeParse({ ...prepared, restore: { ...restore, worktrees: [{ name: "x", path: "/tmp/x", restored: false }] } }).success, "a skip says why").toBe(false);
+  });
+
+  test("a larger_sandbox.requested needs a reason that is not blank", () => {
+    expect(agent.largerSandboxRequested.payload.parse({ reason: "tsc runs out of memory" })).toEqual({ reason: "tsc runs out of memory" });
+    expect(agent.largerSandboxRequested.payload.safeParse({ reason: "  " }).success).toBe(false);
+    expect(agent.largerSandboxRequested.payload.safeParse({ reason: "x".repeat(SUMMARY_MAX + 1) }).success).toBe(false);
+    expect(agent.LargerSandboxRequest.safeParse({ reason: "x", faster: true }).success).toBe(false);
   });
 
   test("a sandbox.reserved stored before recipes still parses, with no pinned recipe", () => {
@@ -170,6 +227,7 @@ const largest: AgentEvent[] = [
       screenshots: Array.from({ length: SCREENSHOT_LIMITS.count }, (_, i) => ({ file: ScreenshotName.parse(`${i}${"a".repeat(95)}.png`), caption: wide(SCREENSHOT_CAPTION_MAX) })),
     },
   },
+  { type: "larger_sandbox.requested", payload: { reason: wide(SUMMARY_MAX) } },
   { type: "agent.usage", payload: { session_cost_usd: Number.MAX_VALUE, context_used: Number.MAX_SAFE_INTEGER, context_size: Number.MAX_SAFE_INTEGER } },
   { type: "control.received", payload: { control_id: id, control: "cancel" } },
   { type: "driver.notice", payload: { level: "error", code: id, message: wide(SUMMARY_MAX) } },

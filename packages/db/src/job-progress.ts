@@ -26,14 +26,16 @@ import {
   OUTCOMES,
   type PrRetry,
   type PrView,
+  type Question,
   type QuestionId,
   type ReactorFact,
   type RetryRecord,
   type RetryRequest,
   RepoFullName,
+  type SandboxAsked,
+  sandboxChoiceOf,
   sandboxKeptStoppedMoveId,
   type SandboxId,
-  type SandboxPlan,
   type SandboxSlot,
   settleMoveId,
   factoryEventId,
@@ -50,6 +52,7 @@ import {
   attemptOf,
   checksFinished,
   checksStarted,
+  checkpointPushed,
   clip,
   commandEnded,
   commandRequested,
@@ -98,6 +101,7 @@ import { reactorFailuresOf } from "./reactor-failures";
 import { readStream, streamHead } from "./read";
 import { loadPinnedRecipe } from "./recipes";
 import { slotOf } from "./requests";
+import { migrateOf, type PushedAt, upgradeOfAnswer } from "./sandbox-migrate";
 import { events, jobs, jobWakes, repos, turns as turnRows } from "./schema";
 import { moveStage } from "./stage";
 import { insertEvents, isDeadlock, type NewEvent, VersionConflict } from "./store";
@@ -243,6 +247,8 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
         if (!first || at < first) headSeenAt.set(sha, at);
       };
       const commandFacts: CommandFact[] = [];
+      let pushed: PushedAt | null = null;
+      const pushedAtEnd = new Map<TurnId, PushedAt | null>();
       let pinned: RecipeHash | null = null;
       const checkRuns = new Map<string, ChecksRun>();
       const checked = new Set<string>();
@@ -285,8 +291,12 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
           case turnEnded.type: {
             const { turn_id, outcome } = turnEnded.payload.parse(fact.payload);
             update(turn_id, { state: OUTCOMES[outcome].state, outcome });
+            pushedAtEnd.set(turn_id, pushed);
             break;
           }
+          case checkpointPushed.type:
+            pushed = { payload: checkpointPushed.payload.parse(fact.payload), at: fact.createdAt };
+            break;
           case prDispatched.type: {
             const { turn_id, run_id } = prDispatched.payload.parse(fact.payload);
             update(turn_id, { prDispatchSeq: fact.seq, prRunId: run_id });
@@ -363,7 +373,7 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
         .where(eq(turnRows.job, job));
       const live = views.find((t) => t.id === liveId) ?? null;
       const question = row.stage === "waiting" ? questionOf(row.question) : null;
-      const upgrade = question?.sandbox ? upgradeRetryOf(question.sandbox.plan, answers.get(question.id), answeredAt.get(question.id), attempt) : null;
+      const upgrade = question?.sandbox ? upgradeRetryOf({ ...question, sandbox: question.sandbox }, answers.get(question.id), answeredAt.get(question.id), attempt, pushedAtEnd.get(question.turn) ?? null) : null;
       if (upgrade && !refusedRetries.has(upgrade.requestId)) retry = upgrade;
       const recipe = pinned ? await loadPinnedRecipe(tx, pinned) : null;
       // The closure assigns latestHead, which TypeScript cannot see, so it would narrow the variable to its initial null.
@@ -401,10 +411,14 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
   );
 }
 
-/** A person's upgrade on the sandbox question, read as the retry it asks for: the same one the jobs.retry projection holds. */
-function upgradeRetryOf(from: SandboxPlan | null, answer: Answer | undefined, recorded: { requestId: string; at: Date } | undefined, attempt: AttemptNumber): RetryRequest | null {
+/**
+ * A person's upgrade on the sandbox question, read as the retry it asks for: the same one the jobs.retry projection holds.
+ * `pushed`: the checkpoint.pushed the question was built from, which a migrate restores.
+ */
+function upgradeRetryOf(question: SandboxAsked & Pick<Question, "turn">, answer: Answer | undefined, recorded: { requestId: string; at: Date } | undefined, attempt: AttemptNumber, pushed: PushedAt | null): RetryRequest | null {
   if (!answer?.sandboxPlan || !recorded) return null;
-  return { requestId: recorded.requestId, from: attempt, note: answer.text.trim() || null, by: answer.by, at: recorded.at, upgrade: { from, to: answer.sandboxPlan } };
+  const migrate = sandboxChoiceOf(question, answer.option) === "migrate" ? migrateOf(pushed) : null;
+  return { requestId: recorded.requestId, from: attempt, note: answer.text.trim() || null, by: answer.by, at: recorded.at, upgrade: upgradeOfAnswer(question.sandbox, answer.sandboxPlan), ...(migrate && { migrate }) };
 }
 
 async function assessmentsOf(tx: Queryable, ids: readonly TurnId[]): Promise<Map<TurnId, MergeAssessment>> {

@@ -319,7 +319,7 @@ describe("the report socket and report-mcp", () => {
     return replies.sort((a, b) => Number(a.id) - Number(b.id));
   }
 
-  test("report-mcp lists both tools with flat object schemas and turns a call into 'Recorded as event N.'", async () => {
+  test("report-mcp lists its tools with flat object schemas and turns a call into 'Recorded as event N.'", async () => {
     const assessment = { recommendation: "merge", interpretation: "Add hello.txt.", assumptions: [], confidence: { confident: true }, screenshots: [{ file: "old.png", caption: "in the assessment" }] };
     const screenshots = [{ file: "a.png", caption: "the page" }];
     const shots = screenshotsDir("listed");
@@ -336,6 +336,7 @@ describe("the report socket and report-mcp", () => {
     expect(tools.map((t) => [t.name, t.inputSchema.type])).toEqual([
       ["report_stage", "object"],
       ["request_pr", "object"],
+      ["request_larger_sandbox", "object"],
     ]);
     const text = (r: Record<string, unknown> | undefined) => (r?.result as { content: { text: string }[] }).content[0]?.text;
     const seq = logLines(turnPaths).at(-1)?.seq;
@@ -352,6 +353,25 @@ describe("the report socket and report-mcp", () => {
     expect(described).toContain("never committed");
     expect(invalid?.result).toMatchObject({ isError: true });
     expect(text(invalid)).toMatch(/^Invalid arguments/);
+  });
+
+  test("report-mcp records request_larger_sandbox as larger_sandbox.requested and tells the agent to end its turn; a blank reason records nothing", async () => {
+    const [list, call, blank] = await mcp(turnPaths.socket, [
+      { id: 1, method: "tools/list", params: {} },
+      { id: 2, method: "tools/call", params: { name: "request_larger_sandbox", arguments: { reason: "bun test was killed: out of memory at 4 GB" } } },
+      { id: 3, method: "tools/call", params: { name: "request_larger_sandbox", arguments: { reason: "  " } } },
+    ]);
+    const tool = (list?.result as { tools: { name: string; description: string; inputSchema: object }[] }).tools.find((t) => t.name === "request_larger_sandbox");
+    expect(tool?.inputSchema).toMatchObject({ required: ["reason"], additionalProperties: false });
+    expect(tool?.description, "the agent learns when to call it").toContain("ran out of memory");
+    expect(tool?.description).toContain("Never call it to go faster");
+    const seq = logLines(turnPaths).at(-1)?.seq;
+    const content = (call?.result as { content: { text: string }[] }).content[0]?.text;
+    expect(content).toBe(`Recorded as event ${seq}. The factory will stop this turn and ask the owner for a larger sandbox. Do no more work: end your turn now.`);
+    const recorded = logLines(turnPaths).at(-1);
+    expect<unknown>(recorded?.kind === "event" && recorded.event).toEqual({ type: "larger_sandbox.requested", payload: { reason: "bun test was killed: out of memory at 4 GB" } });
+    expect(blank?.result).toMatchObject({ isError: true });
+    expect(logLines(turnPaths).at(-1)?.seq, "a refused call records nothing").toBe(seq);
   });
 
   test("report-mcp refuses request_pr while the checkout's recipe is broken by this work, and lets a broken recipe main already has pass", async () => {

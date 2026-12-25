@@ -90,6 +90,7 @@ export {
   writeBackLogin,
 } from "./connections";
 export { type CheckpointFact, checkpointKey, type PushedCheckpoint, recordCheckpoint } from "./checkpoint-pushed";
+export { type AttemptMigrate, loadAttemptMigrate, loadRestoreHandoff } from "./workspace-restore";
 export { BASE_BRANCH, loadPrHandoff, type PrHandoff, type PrResult, type PrSettled, type PrState, prStateOf, recordPrHead, recordPrResult, stopRequested, Superseded } from "./pr";
 export { questionOf } from "./question";
 export { needsReseal, type SealingKeys, sealingKeysFrom, seal, unseal } from "./sealed";

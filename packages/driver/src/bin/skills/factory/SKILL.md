@@ -5,7 +5,7 @@ description: The software factory's standing rules for this turn. Stage reports,
 
 # Working for the software factory
 
-You run unattended in a sandbox. Nobody reads this thread. The owner sees only what you send through the factory's two tools, `report_stage` and `request_pr`, and the pull request you leave behind. If you do not see those tools, load them with ToolSearch.
+You run unattended in a sandbox. Nobody reads this thread. The owner sees only what you send through the factory's tools, `report_stage`, `request_pr` and `request_larger_sandbox`, and the pull request you leave behind. If you do not see those tools, load them with ToolSearch.
 
 ## Report every stage
 
@@ -37,6 +37,10 @@ When you are blocked:
 
 1. Call `report_stage` with `waiting`, one concrete question, and 2 or 3 options. Each option is a whole answer the owner can pick as written.
 2. End your turn. Do not keep working on a guess.
+
+## When the sandbox is too small
+
+If a build or a test run is killed for lack of memory, or the work needs more CPUs or memory than the sandbox has, call `request_larger_sandbox` with the reason, then end your turn. The factory saves your files and asks the owner. Do not call it to go faster, and do not call it again for the same reason after the owner declined.
 
 ## Prove it works before request_pr
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { SANDBOX_QUESTION_OPTIONS } from "@factory/core";
-import { afterAnswerText, computeRateTitle, computeText, estimateUsd, formatAge, formatAgo, formatClock, formatDate, formatDateTime, formatDayRange, formatDuration, formatFullTime, formatRange, formatTokens, formatUsd, formatUtc, meteringText, missingLabel, missingOf, modelSpendText, outcomeText, sandboxAnswerText, shownAnswerText, spendText, turnEndLine, turnEndText, unpricedText, upgradeText } from "./format";
+import { sandboxQuestionOptions } from "@factory/core";
+import { afterAnswerText, computeRateTitle, computeText, estimateUsd, formatAge, formatAgo, formatClock, formatDate, formatDateTime, formatDayRange, formatDuration, formatFullTime, formatRange, formatTokens, formatUsd, formatUtc, meteringText, missingLabel, missingOf, modelSpendText, outcomeText, restoreText, sandboxAnswerText, shownAnswerText, spendText, turnEndLine, turnEndText, unpricedText, upgradeText } from "./format";
 
 const tokens = { input: 12_000, output: 300, cacheRead: 0, cacheWrite: 0 };
 
@@ -137,7 +137,7 @@ test("a custom range names its whole UTC days, both included, without the next m
 
 describe("the sandbox question's texts", () => {
   const sandbox = { cause: "frozen", plan: "2c-4g" } as const;
-  const question = { options: SANDBOX_QUESTION_OPTIONS, sandbox };
+  const question = { options: sandboxQuestionOptions(sandbox), sandbox };
 
   test("a frozen sandbox names itself where the turn's end is said", () => {
     expect(outcomeText("failed_sandbox", null, "frozen")).toBe("the sandbox stopped answering");
@@ -146,10 +146,10 @@ describe("the sandbox question's texts", () => {
   });
 
   test("an answer reads as the choice it made, and an agent's question reads as before", () => {
-    expect(sandboxAnswerText(sandbox, { option: 0, text: "", sandboxPlan: "8c-16g" })).toBe("Upgrade to 8 CPU, 16 GB and start over");
-    expect(sandboxAnswerText(sandbox, { option: 0, text: "upgrade" }), "a text reply that names no size takes the next one up").toBe("Upgrade to 4 CPU, 8 GB and start over");
-    expect(sandboxAnswerText(sandbox, { option: 1, text: "" })).toBe("Keep stopped");
-    expect(sandboxAnswerText(sandbox, { option: null, text: "hmm" })).toBeNull();
+    expect(sandboxAnswerText(question, { option: 0, text: "", sandboxPlan: "8c-16g" })).toBe("Upgrade to 8 CPU, 16 GB and start over");
+    expect(sandboxAnswerText(question, { option: 0, text: "upgrade" }), "a text reply that names no size takes the next one up").toBe("Upgrade to 4 CPU, 8 GB and start over");
+    expect(sandboxAnswerText(question, { option: 1, text: "" })).toBe("Keep stopped");
+    expect(sandboxAnswerText(question, { option: null, text: "hmm" })).toBeNull();
     expect(shownAnswerText(question, { option: null, text: "hmm" })).toBe("hmm");
     expect(shownAnswerText({ options: ["Yes", "No"] }, { option: 1, text: "because" })).toBe("No: because");
   });
@@ -157,10 +157,26 @@ describe("the sandbox question's texts", () => {
   test("what follows an answer: a new attempt, the stop, or the agent's answer turn", () => {
     expect(afterAnswerText(question, { option: 0, text: "" })).toBe("Starting a new attempt on the larger sandbox.");
     expect(afterAnswerText(question, { option: 1, text: "" })).toBe("The job stops.");
-    expect(afterAnswerText({}, { option: 0, text: "" })).toBe("Starting the answer turn.");
+    expect(afterAnswerText({ options: [] }, { option: 0, text: "" })).toBe("Starting the answer turn.");
   });
 
   test("an upgrade names the size it moved to", () => {
     expect(upgradeText({ from: null, to: "4c-8g" })).toBe("moved the job to a larger sandbox (4 CPU, 8 GB)");
+    expect(upgradeText({ from: null, to: "4c-8g" }, true)).toBe("moved the job to a larger sandbox (4 CPU, 8 GB) with the files of its last checkpoint");
+  });
+
+  test("a migrate and a continue read as the choice they made, and say what follows", () => {
+    const agent = { cause: "agent_request", plan: "2c-4g", checkpoint: { at: "2026-12-20T11:56:00Z", files: 3, worktrees: 0 } } as const;
+    const asked = { options: sandboxQuestionOptions(agent), sandbox: agent };
+    expect(sandboxAnswerText(asked, { option: 1, text: "", sandboxPlan: "8c-16g" })).toBe("Upgrade to 8 CPU, 16 GB and migrate the files");
+    expect(sandboxAnswerText(asked, { option: 2, text: "" })).toBe("Continue on this size");
+    expect(afterAnswerText(asked, { option: 1, text: "" })).toBe("Starting a new attempt on the larger sandbox with the saved files.");
+    expect(afterAnswerText(asked, { option: 2, text: "" })).toBe("Starting the answer turn on this size.");
+  });
+
+  test("a migrate's restore says what came back, and warns when files or worktrees did not", () => {
+    expect(restoreText({ main: "restored", worktrees: [{ name: "docs", path: "/workspace/docs", restored: true }] })).toEqual({ level: "info", text: "Restored the saved files as uncommitted changes · 1 worktree restored" });
+    expect(restoreText({ main: "nothing_saved", worktrees: [] })).toEqual({ level: "info", text: "The checkpoint saved no changes in the checkout" });
+    expect(restoreText({ main: "failed", worktrees: [{ name: "api", path: "/workspace/api", restored: false, why: "failed" }] })).toEqual({ level: "warn", text: "The saved files could not be restored, so the checkout is a fresh clone · 1 worktree not: api (failed)" });
   });
 });

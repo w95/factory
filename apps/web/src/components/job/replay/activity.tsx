@@ -1,6 +1,6 @@
 "use client";
 
-import { type CredentialSource, type ExternalSource, JobId, sourceRefOf, type StoredCause } from "@factory/core";
+import { checkpointAgeText, type CredentialSource, type ExternalSource, JobId, sourceRefOf, type StoredCause } from "@factory/core";
 import { PR_FAILURE_HINTS, PR_FAILURE_TEXT, type PrEvidence, shortShas } from "@factory/events";
 import {
   ArrowRightIcon,
@@ -10,12 +10,14 @@ import {
   CircleDashedIcon,
   CircleDotIcon,
   FilePenIcon,
+  FolderInputIcon,
   FlagIcon,
   GitPullRequestIcon,
   HandIcon,
   InfoIcon,
   ListChecksIcon,
   type LucideIcon,
+  MemoryStickIcon,
   MessageSquareIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -38,7 +40,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { FAILURE_TEXT, formatDuration, formatFullTime, meteringText, outcomeText, SCREENSHOT_REJECTION_TEXT, turnEndLine, upgradeText } from "../../../live/format";
+import { FAILURE_TEXT, formatDuration, formatFullTime, meteringText, outcomeText, restoreText, SCREENSHOT_REJECTION_TEXT, turnEndLine, upgradeText } from "../../../live/format";
 import type { ControlPhase, TimelineItem, TurnMark } from "../../../live/timeline";
 import { useNow } from "../../../live/use-now";
 import type { Entry } from "./model";
@@ -448,11 +450,24 @@ const CAUSE_TEXT: Readonly<Record<StoredCause, string>> = {
   reclaim: FAILURE_TEXT.reclaim,
 };
 
-/** A sandbox question answered Keep stopped fails the job with the same cause that asked it, so the row says which. */
-const stageCauseText = (item: Of<"stage">) => (item.to === "failed" && item.cause === "sandbox" ? "kept stopped after the sandbox stopped answering" : CAUSE_TEXT[item.cause]);
+const AGENT_ASKED_TEXT = "the agent asked for a larger sandbox";
+
+/** A sandbox question answered Keep stopped fails the job with the same cause that asked it, so the row says which, and whether the sandbox froze or the agent asked. */
+function stageCauseText(item: Of<"stage">): string {
+  if (item.cause !== "sandbox") return CAUSE_TEXT[item.cause];
+  const why = item.sandbox === "agent_request" ? AGENT_ASKED_TEXT : CAUSE_TEXT.sandbox;
+  return item.to === "failed" ? `kept stopped after ${why}` : why;
+}
+
+const SANDBOX_ASKS_TEXT = {
+  frozen: "The factory asks whether to start over on a larger sandbox or keep the job stopped.",
+  agent_request: "The factory asks whether to move the job to a larger sandbox, continue on this size, or keep the job stopped.",
+} as const;
 
 function AttemptDivider({ item }: { item: Of<"attempt"> }) {
-  const ended = item.failure === "turn_failed" && item.outcome ? `${FAILURE_TEXT.turn_failed}: ${outcomeText(item.outcome, null)}` : FAILURE_TEXT[item.failure];
+  const ended =
+    item.failure === "turn_failed" && item.outcome ? `${FAILURE_TEXT.turn_failed}: ${outcomeText(item.outcome, null)}` : item.failure === "sandbox" && (item.upgrade?.cause === "agent_request" || item.outcome === "done") ? AGENT_ASKED_TEXT : FAILURE_TEXT[item.failure];
+  const migrate = item.migrate;
   return (
     <section aria-label={`Attempt ${item.n}`} className="flex flex-col gap-2 px-2 pt-2 pb-2">
       <h2 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -463,7 +478,7 @@ function AttemptDivider({ item }: { item: Of<"attempt"> }) {
         <p className="text-pretty text-muted-foreground">
           {item.upgrade ? (
             <>
-              <Who actor={item.by} /> {upgradeText(item.upgrade)}, after attempt {item.n - 1} ended: {ended.toLowerCase()}. The repository keeps that size for its later jobs.
+              <Who actor={item.by} /> {upgradeText(item.upgrade, migrate !== undefined)}, after attempt {item.n - 1} ended: {ended.toLowerCase()}. The repository keeps that size for its later jobs.
             </>
           ) : (
             <>
@@ -479,7 +494,7 @@ function AttemptDivider({ item }: { item: Of<"attempt"> }) {
               {item.pr.closedBy === "factory" ? "was closed as superseded." : "was closed on GitHub."}
             </>
           ) : null}{" "}
-          The new attempt starts from main on a fresh branch.
+          {migrate ? `The new attempt starts on a fresh branch with the files saved ${checkpointAgeText(migrate.checkpoint.at, new Date(migrate.stoppedAt))} before attempt ${item.n - 1} stopped${migrate.checkpoint.worktrees.length ? ` and ${migrate.checkpoint.worktrees.length === 1 ? "1 linked worktree" : `${migrate.checkpoint.worktrees.length} linked worktrees`}` : ""}.` : "The new attempt starts from main on a fresh branch."}
         </p>
         {item.note ? <blockquote className="border-l-2 border-foreground/20 pl-3 break-words whitespace-pre-wrap text-foreground">
           <AgentText text={item.note} />
@@ -519,7 +534,7 @@ export function ActivityRow({ entry, job }: { entry: Entry; job: string }) {
               <StageBadge stage={item.to} />
               <span className="text-muted-foreground">{stageCauseText(item)}</span>
             </span>
-            {item.to === "waiting" && item.cause === "sandbox" ? <span className="text-pretty text-muted-foreground">The factory asks whether to start over on a larger sandbox or keep the job stopped.</span> : null}
+            {item.to === "waiting" && item.cause === "sandbox" ? <span className="text-pretty text-muted-foreground">{SANDBOX_ASKS_TEXT[item.sandbox ?? "frozen"]}</span> : null}
           </Line>
         )
       );
@@ -595,6 +610,23 @@ export function ActivityRow({ entry, job }: { entry: Entry; job: string }) {
           {item.request?.body ? <Box label="Body">{item.request.body}</Box> : <p className="text-xs text-muted-foreground">The request has no body.</p>}
         </Expandable>
       );
+    case "sandbox_request":
+      return (
+        <Line entry={entry} icon={MemoryStickIcon} tone="primary">
+          <span className="text-muted-foreground">The agent asked for a larger sandbox and ended its turn.</span>
+          <blockquote className="border-l-2 border-foreground/20 pl-3 text-pretty break-words whitespace-pre-wrap text-foreground">
+            <AgentText text={item.reason} />
+          </blockquote>
+        </Line>
+      );
+    case "restore": {
+      const { level, text } = restoreText(item.restore);
+      return (
+        <Line entry={entry} icon={FolderInputIcon} tone={level === "warn" ? "warning" : "muted"}>
+          <span className="text-muted-foreground [overflow-wrap:anywhere]">{text}.</span>
+        </Line>
+      );
+    }
     case "pr_opened":
       return (
         <Line entry={entry} icon={GitPullRequestIcon} tone="success">

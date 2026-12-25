@@ -3,7 +3,7 @@ import { parseLine } from "@factory/events";
 import { type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { FAKE_ACP_AGENT, LocalSandboxApi } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { BUILD_SCRIPT } from "../scripts/build";
 import { ChangeSetRefused, type DriverBundle, type DriverHost, driverHost, loadDriverBundle, type TurnInputFields } from "./host";
@@ -378,7 +378,7 @@ describe("DriverHost", () => {
       return { at, turn, sha: gitAt(at, "rev-parse", "HEAD") };
     }
 
-    test("the main workspace and every linked worktree come back against the same base, a nested worktree only as its own set", async () => {
+    test("the main workspace and every linked worktree come back against the same base with their paths, a nested worktree only as its own set", async () => {
       const { at, turn, sha } = await repoWithTurn("cp-linked");
       const beside = `${api.root}/workspace/cp-linked-feature`;
       const nested = `${at}/.claude/worktrees/fix`;
@@ -397,9 +397,9 @@ describe("DriverHost", () => {
 
       expect(read.main).toEqual({ baseSha: sha, truncated: false, markers: [], files: [written("a.txt", "main\n")] });
       expect(read.worktrees).toEqual([
-        { branch: expect.stringMatching(/^detached-[0-9a-f]{12}$/), set: { baseSha: sha, truncated: false, markers: [], files: [{ path: "a.txt", deleted: true }] } },
-        { branch: "feature/login", set: { baseSha: sha, truncated: false, markers: [], files: [written("login.ts", "export const login = 1;\n")] } },
-        { branch: "fix", set: { baseSha: sha, truncated: false, markers: [], files: [written("a.txt", "fixed\n")] } },
+        { branch: expect.stringMatching(/^detached-[0-9a-f]{12}$/), path: realpathSync(loose), set: { baseSha: sha, truncated: false, markers: [], files: [{ path: "a.txt", deleted: true }] } },
+        { branch: "feature/login", path: realpathSync(beside), set: { baseSha: sha, truncated: false, markers: [], files: [written("login.ts", "export const login = 1;\n")] } },
+        { branch: "fix", path: realpathSync(nested), set: { baseSha: sha, truncated: false, markers: [], files: [written("a.txt", "fixed\n")] } },
       ]);
       expect(read.skipped).toEqual([]);
       expect(existsSync(turnPaths(root, turn).changes), "changes.json is the PR push's alone").toBe(false);
@@ -426,7 +426,7 @@ describe("DriverHost", () => {
       const read = await host.checkpoint(turn, sha, { limits: { ...limits, maxFiles: 4 } });
 
       expect(read.main.files.map((file) => file.path)).toEqual(["one.txt", "two.txt"]);
-      expect(read.worktrees).toEqual([{ branch: "fine", set: { baseSha: sha, truncated: false, markers: [], files: [written("f.txt", "f\n")] } }]);
+      expect(read.worktrees).toEqual([{ branch: "fine", path: realpathSync(fine), set: { baseSha: sha, truncated: false, markers: [], files: [written("f.txt", "f\n")] } }]);
       expect(read.skipped).toEqual([
         { branch: "big", reason: expect.stringMatching(/^over the budget/) },
         { branch: "gone", reason: expect.stringMatching(/^prunable: /) },
