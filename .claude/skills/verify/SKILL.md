@@ -71,6 +71,7 @@ Ready-made checks. Each exits 0 only when every assertion held, and prints its e
 
 ```sh
 bun .claude/skills/verify/checks/new-job.ts    # composer → job page → live timeline → reload → turn ends → Home's Inbox link counts it → Inbox lists it; no repeated stream versions
+bun .claude/skills/verify/checks/job-attachments.ts  # a file past the limit is refused → attach an image and a text file, remove a third → job.claimed names them, job_attachments holds the bytes → the job page serves each (image inline, text as a download) → the files sit in the sandbox and turn 1's prompt lists them → rebuild-check
 bun .claude/skills/verify/checks/working-loader.ts  # needs FACTORY_LOCAL_AGENT_DELAY_MS=3000: the working header under the timeline ticks its clock on screen, holds still while the panel is hidden, and empties its persistent status region once a stop is pending
 bun .claude/skills/verify/checks/auth-gate.ts  # signed out: pages redirect to /sign-in, streams and Lens answer 401, /api/health and the app icons are public
 bun .claude/skills/verify/checks/review.ts     # turn running → files in the workspace → Diff tab tree → Viewed folds → two line comments survive a reload → J to the last file keeps it active → Review → Request changes stores one control.requested with the composed text → delivered

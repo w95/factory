@@ -1,4 +1,5 @@
 export { endAccessOf } from "./access";
+export { jobAttachment, jobAttachmentList, type StoredAttachment } from "./attachments";
 export { type ActivityEntry, type ActivityPage, type ActivitySubject, listActivity, newestActivity } from "./activity";
 export { hashInviteToken, INVITE_TOKEN, inviteByToken, inviteMember, type InviteResult, invitePath, type JoinRequest, joinMember, listMembers, type MemberRow, removeMember, type RemoveResult, seatFor } from "./members";
 export { ownerBoundAt, ownerPrincipal, principalOfGitHubUser, resolveActors } from "./actors";

@@ -27,12 +27,14 @@ HTMLFormElement.prototype.requestSubmit = function (this: HTMLFormElement) {
 // Held submits stay pending until released; other test files keep the real action.
 let held: { calls: number; release: () => void; result?: ActionState } | null = null;
 let submittedTasks: string[] = [];
+let submittedFiles: string[][] = [];
 mock.module("../../jobs/actions", () => ({
   ...actions,
   createJob: (previous: ActionState, form: FormData) => {
     if (!held) return actions.createJob(previous, form);
     held.calls++;
     submittedTasks.push(String(form.get("task")));
+    submittedFiles.push(form.getAll("attachments").map((file) => (file as File).name));
     const { promise, resolve } = Promise.withResolvers<ActionState>();
     const result = held.result ?? { error: null };
     held.release = () => resolve(result);
@@ -44,13 +46,14 @@ mock.module("../../jobs/actions", () => ({
 const pushed: string[] = [];
 mock.module("next/navigation", () => ({ useRouter: () => ({ push: (href: string) => pushed.push(href) }) }));
 mock.module("@base-ui/utils/useIsoLayoutEffect", () => ({ useIsoLayoutEffect: useLayoutEffect }));
-const { act, cleanup, render, waitFor } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, waitFor } = await import("@testing-library/react");
 const { NewJobForm } = await import("./new-job-form");
 const { BoardProvider } = await import("../../live/board-provider");
 
 beforeEach(() => {
   held = null;
   submittedTasks = [];
+  submittedFiles = [];
 });
 // React entangles every pending async action, so a submit a test leaves held would stall the next test's action state.
 afterEach(async () => {
@@ -107,6 +110,45 @@ test("c and / do nothing inside an open menu or dialog, while composing, or on a
       expect(document.activeElement, `${key} in the ${why} case leaves focus where it was`).toBe(target);
     }
   }
+});
+
+test("files are attached from the picker and a paste, listed with a remove button, refused past the limits, and posted with the task", async () => {
+  held = { calls: 0, release: () => {} };
+  render(<Composer />);
+  const picker = () => document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const listed = () => [...document.querySelectorAll('ul[aria-label="Attached files"] li')].map((item) => item.textContent);
+  expect(picker().name, "the files are posted from state, never from the input").toBe("");
+  const file = (name: string, type: string, size = 3) => new File([new Uint8Array(size)], name, { type });
+
+  await act(async () => fireEvent.change(picker(), { target: { files: [file("mock.png", "image/png"), file("spec.md", "text/markdown", 2048)] } }));
+  expect(listed()).toEqual(["mock.png3 B", "spec.md2 KB"]);
+  await act(async () => fireEvent.paste(task(), { clipboardData: { files: [file("image.png", "image/png")], types: ["Files"] } }));
+  expect(listed()).toHaveLength(3);
+  await act(async () => fireEvent.paste(task(), { clipboardData: { files: [], types: ["text/plain"] } }));
+  expect(listed(), "pasted text adds no file").toHaveLength(3);
+  const cells = { files: [file("cells.png", "image/png")], types: ["text/plain", "text/html", "Files"] };
+  expect(fireEvent.paste(task(), { clipboardData: cells }), "a spreadsheet's paste stays a text paste").toBe(true);
+  expect(listed(), "the picture a spreadsheet copies beside its text is not attached").toHaveLength(3);
+
+  await act(async () => fireEvent.change(picker(), { target: { files: [file("huge.pdf", "application/pdf", 5 * 1024 * 1024)] } }));
+  expect(document.querySelector("#task-error")?.textContent).toBe("huge.pdf is larger than 4.0 MB.");
+  expect(listed(), "a refused file is not added").toHaveLength(3);
+  await act(async () => fireEvent.change(picker(), { target: { files: [file("a.txt", "text/plain"), file("b.txt", "text/plain"), file("c.txt", "text/plain")] } }));
+  expect(document.querySelector("#task-error")?.textContent).toBe("Attach 5 files or fewer.");
+
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove spec.md"]')!.click());
+  expect(listed()).toEqual(["mock.png3 B", "image.png3 B"]);
+  expect(document.querySelector("#task-error"), "removing a file clears the refusal").toBeNull();
+
+  await act(async () => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setValue.call(task(), "Match the mock");
+    task().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Enter", task());
+  expect(submittedTasks).toEqual(["Match the mock"]);
+  expect(submittedFiles).toEqual([["mock.png", "image.png"]]);
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')?.disabled, "nothing is attached while the submit is pending").toBe(true);
 });
 
 test("Enter while a submit is pending does not submit again", async () => {

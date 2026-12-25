@@ -1,5 +1,6 @@
 import {
   type ActionState,
+  type AttachmentMeta,
   ActorId,
   foldReactorFailure,
   NO_REACTOR_FAILURES,
@@ -255,6 +256,8 @@ export interface JobView {
   harnessFrom: HarnessFrom | null;
   repo: string | null;
   prompt: string | null;
+  /** The files filed with the task. They belong to the job, so a retry keeps them. */
+  attachments: readonly AttachmentMeta[];
   stage: Stage;
   attempt: number;
   earlier: AttemptRow[];
@@ -319,7 +322,7 @@ const NO_MERGE: MergeView = { prState: null, decision: null, merging: null, watc
 
 const attemptReset = (): Partial<JobView> => ({ driver: null, commandFacts: [], commands: [], sandbox: NO_SANDBOX, clock: NO_SANDBOX_CLOCK, checks: null, checkHeads: [], prompt: null, question: null, reported: null, answers: {}, controls: {}, received: {}, turns: [], pr: null, merge: NO_MERGE, retry: null, retryRefused: null, closing: null, failedBy: null, path: ["queued"], prRequest: null, prDispatched: false, trace: EMPTY_TRACE, latestMessage: null, reactorFailure: NO_REACTOR_FAILURES });
 
-export const EMPTY_VIEW: JobView = { title: null, harness: DEFAULT_JOB_HARNESS, harnessFrom: null, repo: null, prompt: null, stage: "queued", attempt: 1, earlier: [], retry: null, retryRefused: null, closing: null, failedBy: null, question: null, reported: null, answers: {}, controls: {}, received: {}, turns: [], pr: null, merge: NO_MERGE, driver: null, commandFacts: [], commands: [], sandbox: NO_SANDBOX, clock: NO_SANDBOX_CLOCK, checks: null, checkHeads: [], activity: [], items: [], hasOlder: false, windowStage: "queued", path: ["queued"], prRequest: null, prDispatched: false, trace: EMPTY_TRACE, latestMessage: null, reactorFailure: NO_REACTOR_FAILURES, cursor: "0-0", events: 0, rowKeyBySlot: {}, unloadedUpdates: [] };
+export const EMPTY_VIEW: JobView = { title: null, harness: DEFAULT_JOB_HARNESS, harnessFrom: null, repo: null, prompt: null, attachments: [], stage: "queued", attempt: 1, earlier: [], retry: null, retryRefused: null, closing: null, failedBy: null, question: null, reported: null, answers: {}, controls: {}, received: {}, turns: [], pr: null, merge: NO_MERGE, driver: null, commandFacts: [], commands: [], sandbox: NO_SANDBOX, clock: NO_SANDBOX_CLOCK, checks: null, checkHeads: [], activity: [], items: [], hasOlder: false, windowStage: "queued", path: ["queued"], prRequest: null, prDispatched: false, trace: EMPTY_TRACE, latestMessage: null, reactorFailure: NO_REACTOR_FAILURES, cursor: "0-0", events: 0, rowKeyBySlot: {}, unloadedUpdates: [] };
 
 export const retryAnswered = (view: JobView, requestId: string): boolean => view.retryRefused?.requestId === requestId;
 
@@ -556,6 +559,7 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       view.harness = { harness: event.payload.harness, model: event.payload.model };
       view.harnessFrom = event.payload.harness_from;
       view.repo = event.payload.repo;
+      view.attachments = event.payload.attachments;
       return add({ key, at, kind: "queued", title: event.payload.title, repo: event.payload.repo });
     case "job.stage_changed":
       if (event.payload.cause === "stop" || event.payload.cause === "closed") {

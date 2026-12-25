@@ -17,7 +17,7 @@ const at = (event: FeedEvent["event"], stream: FeedEvent["stream"] = "turn", att
   return { cursor: `100-${seq}`, at: new Date(1_700_000_000_000 + seq).toISOString(), stream, attempt: stream === "attempt" || stream === "command" ? attempt : null, turn: stream === "job" ? null : TURN, streamVersion: seq, source: "web", event };
 };
 const claimed = () => [
-  at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null } }, "job"),
+  at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "claude", model: null, harness_from: null, mcp_servers: null, attachments: [] } }, "job"),
   at({ type: "turn.requested", payload: { turn_id: TURN, n: 1, kind: "start", prompt: "Create hello.txt\nwith a greeting", model: null } }, "attempt"),
 ];
 const part = (id: string, n: number, text: string) => at({ type: "agent.message", payload: { message_id: id, part: n, role: "assistant", text } });
@@ -80,7 +80,7 @@ describe("spend", () => {
 
 test("job.claimed gives the view the job's harness, model and where they came from, and a view before it reads Claude on its default from nowhere", () => {
   expect(EMPTY_VIEW).toMatchObject({ harness: { harness: "claude", model: null }, harnessFrom: null });
-  const codex = at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "codex", model: "gpt-6.2-sol", harness_from: "repo", mcp_servers: null } }, "job");
+  const codex = at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "codex", model: "gpt-6.2-sol", harness_from: "repo", mcp_servers: null, attachments: [] } }, "job");
   expect(foldFeed(EMPTY_VIEW, [codex])).toMatchObject({ harness: { harness: "codex", model: "gpt-6.2-sol" }, harnessFrom: "repo" });
 });
 
