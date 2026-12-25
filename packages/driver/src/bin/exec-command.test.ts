@@ -111,6 +111,11 @@ describe("driver exec-command as root in a Debian container", () => {
     expect(stubborn.ms).toBeLessThan(9_000);
   }, 60_000);
 
+  test("the command gets the memory limits the sandbox set, and the root env stays out", () => {
+    const limited = execCommand('echo "$GOMEMLIMIT|$NODE_OPTIONS|$FACTORY_SANDBOX_MEMORY_MB|${ROOT_SECRET-unset}"', { env: ["GOMEMLIMIT=7680MiB", "NODE_OPTIONS=--max-old-space-size=7680", "FACTORY_SANDBOX_MEMORY_MB=8192"] });
+    expect(limited).toMatchObject({ code: 0, stdout: "7680MiB|--max-old-space-size=7680|8192|unset\n" });
+  });
+
   test("refuses to run as root, and refuses a workspace that is a link, before anything runs", () => {
     const asRoot = execCommand("touch /tmp/ran-as-root", { env: ["FACTORY_AGENT_USER="] });
     expect(asRoot.code).not.toBe(0);

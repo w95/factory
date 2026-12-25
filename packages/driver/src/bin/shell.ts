@@ -7,6 +7,7 @@ import type { AuthOf, HarnessProfile } from "./harness";
 import { type DriverFinished, type DriverInput, type DriverOutput, type DriverState, driverStep, initialDriverState, type McpServer, type ReportConnectionId } from "./core";
 import type { LogWriter } from "./log";
 import { type AgentLimits, agentLimits, prlimitArgs, TURN_LIMITS } from "./limits";
+import { sandboxMemoryEnvOf } from "./memory-env";
 import { agentTasks, killAgentProcesses, stopAgent } from "./processes";
 import { serveReports } from "./report-socket";
 import { prepareScreenshotDir } from "./screenshots";
@@ -203,11 +204,12 @@ const withProcessLimits = (command: readonly string[], limits: AgentLimits) => [
 /** base.sh installs the browser there. Its version check calls Google, which the job's egress blocks. */
 const BROWSER_ENV = { AGENT_BROWSER_EXECUTABLE_PATH: "/usr/local/bin/chrome-headless-shell", AGENT_BROWSER_NO_VERSION_CHECK: "1" } as const;
 
-export function agentEnv(profile: HarnessProfile, input: TurnInput, user: AgentUser | null, creds: string): Record<string, string> {
+export function agentEnv(profile: HarnessProfile, input: TurnInput, user: AgentUser | null, creds: string, driverEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {
-    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-    HOME: user?.home ?? process.env.HOME ?? "/root",
-    LANG: process.env.LANG ?? "C.UTF-8",
+    PATH: driverEnv.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: user?.home ?? driverEnv.HOME ?? "/root",
+    LANG: driverEnv.LANG ?? "C.UTF-8",
+    ...sandboxMemoryEnvOf(driverEnv),
     ...BROWSER_ENV,
     ...profile.env(creds),
   };

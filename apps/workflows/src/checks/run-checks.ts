@@ -17,6 +17,7 @@ import {
   type TaskAttempt,
   withheldFromChecksNote,
   type SandboxPlan,
+  sandboxMemoryEnv,
 } from "@factory/core";
 import { type ChecksEvidence, type ChecksRef, type ChecksTarget, checksSandboxNameOf, loadChecksTarget, loadPinnedRecipe, type RepoSecret, recordChecksFact, type SetupResult } from "@factory/db";
 import { z } from "zod";
@@ -139,7 +140,7 @@ async function checksSandbox(deps: ChecksDeps, name: string, recipe: Recipe, war
   const [alive] = await deps.sandboxes.listFirstPage({ name, status: ALIVE });
   let sandbox = alive;
   if (!sandbox) {
-    const spec = { name, networkPolicy: withHosts(deps.networkPolicy, recipeEgress(recipe)), ...(plan && { plan }), env: {}, idleTimeoutSeconds: IDLE_TIMEOUT_SECONDS, timeoutSeconds: CHECKS_SANDBOX_TIMEOUT_SECONDS };
+    const spec = { name, networkPolicy: withHosts(deps.networkPolicy, recipeEgress(recipe)), ...(plan && { plan }), env: { ...(plan && sandboxMemoryEnv(plan)) }, idleTimeoutSeconds: IDLE_TIMEOUT_SECONDS, timeoutSeconds: CHECKS_SANDBOX_TIMEOUT_SECONDS };
     const made = await createFromReadySnapshot(deps, spec, warm);
     if (made.kind === "no_snapshot") throw new Error("no ready base snapshot to start the checks sandbox from");
     sandbox = made.sandbox;
