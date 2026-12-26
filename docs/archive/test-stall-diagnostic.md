@@ -1,0 +1,109 @@
+# Test stall diagnostic
+
+## env.txt
+
+```
+bun 1.4.5
+nproc 2
+Mem:            3939         742        1890           0        1555        3197
+uid=1001(runner) gid=1001(runner) groups=1001(runner)
+x86_64
+```
+
+## result.txt
+
+```
+exit 124 after 600s
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+4
+```
+
+## ps-before.txt
+
+```
+  PID  PPID %CPU ELAPSED COMMAND
+  771   751 14.8       9 /opt/factory/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool=stdio --allowedTools=Skill(factory:factory),Skill(pstack:poteto-mode),Skill(pstack:how),Skill(pstack:why),Skill(pstack:tdd),Skill(pstack:architect),Skill(pstack:figure-it-out),Skill(pstack:fix-ci),Skill(pstack:fix-merge-conflicts),Skill(pstack:unslop),Skill(pstack:deslop),Skill(pstack:no-comments),Skill(pstack:technical-writing),Skill(pstack:typescript-best-practices),Skill(pstack:show-me-your-work),Skill(pstack:principle-attack-the-premise),Skill(pstack:principle-boundary-discipline),Skill(pstack:principle-build-the-lever),Skill(pstack:principle-encode-lessons-in-structure),Skill(pstack:principle-exhaust-the-design-space),Skill(pstack:principle-experience-first),Skill(pstack:principle-explain-the-number),Skill(pstack:principle-fix-root-causes),Skill(pstack:principle-foundational-thinking),Skill(pstack:principle-guard-the-context-window),Skill(pstack:principle-laziness-protocol),Skill(pstack:principle-make-operations-idempotent),Skill(pstack:principle-migrate-callers-then-delete-legacy-apis),Skill(pstack:principle-minimize-reader-load),Skill(pstack:principle-model-the-domain),Skill(pstack:principle-never-block-on-the-human),Skill(pstack:principle-outcome-oriented-execution),Skill(pstack:principle-prove-it-works),Skill(pstack:principle-redesign-from-first-principles),Skill(pstack:principle-separate-before-serializing-shared-state),Skill(pstack:principle-sequence-verifiable-units),Skill(pstack:principle-subtract-before-you-add),Skill(pstack:principle-test-behavior-not-implementation),Skill(pstack:principle-type-system-discipline) --disallowedTools=Workflow,AskUserQuestion --tools=default --setting-sources=user,project,local --permission-mode=auto --allow-dangerously-skip-permissions --include-partial-messages --await-initialize --plugin-dir=/opt/factory/skills --plugin-dir=/opt/factory/pstack/plugins/pstack --session-id=b97e9d7a-f273-44e9-85fa-c6a90e4a19eb --replay-user-messages
+  751   740  6.6      10 node /usr/local/bin/claude-agent-acp
+  795   771  2.1       8 node /opt/factory/driver/b5469e219137/mcp-bridge.mjs
+  740     1  1.9      10 /usr/bin/node /opt/factory/driver/b5469e219137/driver.mjs run turn_2idgspjsumhy3nt34iaweone
+  758   633  1.0      10 node /opt/factory/driver/b5469e219137/driver.mjs follow turn_2idgspjsumhy3nt34iaweone --after 0 --max-ms 600000
+  794   771  0.7       8 node /opt/factory/driver/b5469e219137/report-mcp.mjs
+   21     2  0.2      41 [migration/1]
+  633     1  0.1      41 /opt/render/sandboxserver/sandboxserver
+   48     2  0.0      41 [kworker/u8:2-flush-254:0]
+   41     2  0.0      41 [kworker/1:1-events]
+   11     2  0.0      41 [kworker/0:1-events]
+  628     2  0.0      41 [jbd2/vda-8]
+    1     0  0.0      41 /opt/render/sandboxserver/init -- /opt/render/sandboxserver/sandboxserver
+   45     2  0.0      41 [kworker/1:1H-kblockd]
+   12     2  0.0      41 [kworker/u8:0-events_unbound]
+    2     0  0.0      41 [kthreadd]
+    3     2  0.0      41 [pool_workqueue_release]
+    4     2  0.0      41 [kworker/R-rcu_gp]
+    5     2  0.0      41 [kworker/R-sync_wq]
+    6     2  0.0      41 [kworker/R-kvfree_rcu_reclaim]
+    7     2  0.0      41 [kworker/R-slub_flushwq]
+    8     2  0.0      41 [kworker/R-netns]
+    9     2  0.0      41 [kworker/0:0-events]
+   10     2  0.0      41 [kworker/0:0H-events_highpri]
+```
+
+## ps-after.txt
+
+```
+  PID  PPID %CPU ELAPSED COMMAND
+  771   751  0.8     614 /opt/factory/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool=stdio --allowedTools=Skill(factory:factory),Skill(pstack:poteto-mode),Skill(pstack:how),Skill(pstack:why),Skill(pstack:tdd),Skill(pstack:architect),Skill(pstack:figure-it-out),Skill(pstack:fix-ci),Skill(pstack:fix-merge-conflicts),Skill(pstack:unslop),Skill(pstack:deslop),Skill(pstack:no-comments),Skill(pstack:technical-writing),Skill(pstack:typescript-best-practices),Skill(pstack:show-me-your-work),Skill(pstack:principle-attack-the-premise),Skill(pstack:principle-boundary-discipline),Skill(pstack:principle-build-the-lever),Skill(pstack:principle-encode-lessons-in-structure),Skill(pstack:principle-exhaust-the-design-space),Skill(pstack:principle-experience-first),Skill(pstack:principle-explain-the-number),Skill(pstack:principle-fix-root-causes),Skill(pstack:principle-foundational-thinking),Skill(pstack:principle-guard-the-context-window),Skill(pstack:principle-laziness-protocol),Skill(pstack:principle-make-operations-idempotent),Skill(pstack:principle-migrate-callers-then-delete-legacy-apis),Skill(pstack:principle-minimize-reader-load),Skill(pstack:principle-model-the-domain),Skill(pstack:principle-never-block-on-the-human),Skill(pstack:principle-outcome-oriented-execution),Skill(pstack:principle-prove-it-works),Skill(pstack:principle-redesign-from-first-principles),Skill(pstack:principle-separate-before-serializing-shared-state),Skill(pstack:principle-sequence-verifiable-units),Skill(pstack:principle-subtract-before-you-add),Skill(pstack:principle-test-behavior-not-implementation),Skill(pstack:principle-type-system-discipline) --disallowedTools=Workflow,AskUserQuestion --tools=default --setting-sources=user,project,local --permission-mode=auto --allow-dangerously-skip-permissions --include-partial-messages --await-initialize --plugin-dir=/opt/factory/skills --plugin-dir=/opt/factory/pstack/plugins/pstack --session-id=b97e9d7a-f273-44e9-85fa-c6a90e4a19eb --replay-user-messages
+ 4081   633  0.8      14 node /opt/factory/driver/b5469e219137/driver.mjs follow turn_2idgspjsumhy3nt34iaweone --after 12 --max-ms 600000
+  740     1  0.4     615 /usr/bin/node /opt/factory/driver/b5469e219137/driver.mjs run turn_2idgspjsumhy3nt34iaweone
+  751   740  0.1     615 node /usr/local/bin/claude-agent-acp
+  795   771  0.0     613 node /opt/factory/driver/b5469e219137/mcp-bridge.mjs
+  633     1  0.0     646 /opt/render/sandboxserver/sandboxserver
+   21     2  0.0     646 [migration/1]
+  794   771  0.0     613 node /opt/factory/driver/b5469e219137/report-mcp.mjs
+   41     2  0.0     646 [kworker/1:1-mm_percpu_wq]
+   11     2  0.0     646 [kworker/0:1-mm_percpu_wq]
+    1     0  0.0     646 /opt/render/sandboxserver/init -- /opt/render/sandboxserver/sandboxserver
+  628     2  0.0     646 [jbd2/vda-8]
+   45     2  0.0     646 [kworker/1:1H-kblockd]
+   36     2  0.0     646 [kcompactd0]
+   15     2  0.0     646 [rcu_preempt]
+  209     2  0.0     646 [kworker/u8:3-iou_exit]
+   66     2  0.0     646 [kswapd0]
+   12     2  0.0     646 [kworker/u8:0-iou_exit]
+   14     2  0.0     646 [ksoftirqd/0]
+   22     2  0.0     646 [ksoftirqd/1]
+   26     2  0.0     646 [kworker/u8:1-iou_exit]
+    2     0  0.0     646 [kthreadd]
+    3     2  0.0     646 [pool_workqueue_release]
+    4     2  0.0     646 [kworker/R-rcu_gp]
+    5     2  0.0     646 [kworker/R-sync_wq]
+    6     2  0.0     646 [kworker/R-kvfree_rcu_reclaim]
+    7     2  0.0     646 [kworker/R-slub_flushwq]
+    8     2  0.0     646 [kworker/R-netns]
+   10     2  0.0     646 [kworker/0:0H-events_highpri]
+   13     2  0.0     646 [kworker/R-mm_percpu_wq]
+   16     2  0.0     646 [rcu_exp_par_gp_kthread_worker/0]
+   17     2  0.0     646 [rcu_exp_gp_kthread_worker]
+   18     2  0.0     646 [migration/0]
+   19     2  0.0     646 [cpuhp/0]
+   20     2  0.0     646 [cpuhp/1]
+   23     2  0.0     646 [kworker/1:0-slub_flushwq]
+   24     2  0.0     646 [kworker/1:0H-events_highpri]
+   27     2  0.0     646 [kdevtmpfs]
+   28     2  0.0     646 [kworker/R-inet_frag_wq]
+```
+
+## parts.txt
+
+```
+packages/core exit 0 after 2s; last line: Ran 1477 tests across 54 files. [1.55s]
+packages/events exit 0 after 0s; last line: Ran 78 tests across 5 files. [105.00ms]
+packages/db exit 0 after 0s; last line: Ran 565 tests across 49 files. [192.00ms]
+```
+
+Note: parts.txt holds only the per-directory runs that finished before the diagnostic session was stopped (3 of 12 directories).
