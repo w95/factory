@@ -1,5 +1,109 @@
 # Test stall diagnostic
 
+## A: last test files in the timed-out full run
+
+```
+14:packages/driver/src/bin/lens-contained.test.ts:
+30:packages/driver/src/bin/exec-command.test.ts:
+45:packages/driver/src/bin/screenshots.test.ts:
+60:packages/driver/src/bin/contained.test.ts:
+75:apps/web/src/components/inbox/inbox-list.test.tsx:
+117:apps/web/src/components/job/sandbox-question.test.tsx:
+179:apps/web/src/components/job/tabs.test.tsx:
+211:apps/web/src/components/palette/palette.test.tsx:
+11
+261 /tmp/diag/test.log
+s that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to TabsList inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+apps/web/src/components/palette/palette.test.tsx:
+An update to ScrollAreaRoot inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ScrollAreaRoot inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ScrollAreaRoot inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ScrollAreaRoot inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ScrollAreaRoot inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+```
+
+## B: last file in the log and the next file in sorted order
+
+```
+apps/web/src/components/palette/palette.test.tsx exit 0 after 1s
+
+ 5 pass
+ 0 fail
+ 19 expect() calls
+Ran 5 tests across 1 file. [630.00ms]
+
+apps/web/src/components/palette/rank.test.ts exit 0 after 0s
+
+ 7 pass
+ 0 fail
+ 17 expect() calls
+Ran 7 tests across 1 file. [5.00ms]
+```
+
+## C
+
+Not run: neither file in B exited 124.
+
 ## env.txt
 
 ```
