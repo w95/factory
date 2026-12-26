@@ -1,5 +1,34 @@
 # Test stall diagnostic
 
+## F: dashboard subsets
+
+```
+CLAUDE_CODE_DISABLE_FEATURE_FLAGS CLAUDE_CODE_CHILD_SESSION AI_AGENT CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC AGENT_BROWSER_NO_VERSION_CHECK CLAUDE_CODE_MESSAGING_SOCKET AGENT_BROWSER_EXECUTABLE_PATH CLAUDECODE CLAUDE_AGENT_SDK_VERSION CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_STARTUP_FAILURE_RESULTS CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH CLAUDE_CODE_MESSAGING_TOKEN 
+[bun test apps/web/src/components] exit 124 after 50s; last file: apps/web/src/components/palette/palette.test.tsx:; last pass/fail: ; last line: This ensures that you're testing the behavior the user would see in the browser.
+[bun test apps/web/src/components/palette] exit 0 after 1s; last file: apps/web/src/components/palette/palette.test.tsx:; last pass/fail: ; last line: Ran 25 tests across 4 files. [696.00ms]
+[bun test apps/web/src/components/job apps/web/src/components/palette] exit 1 after 4s; last file: apps/web/src/components/palette/palette.test.tsx:; last pass/fail: (fail) the job's controls while another person holds it > the feed's live region stays mounted: hidden and empty while live, saying Reconnecting once ; last line: Ran 240 tests across 24 files. [4.21s]
+[bun test apps/web/src/components/inbox apps/web/src/components/palette] exit 0 after 1s; last file: apps/web/src/components/palette/palette.test.tsx:; last pass/fail: ; last line: Ran 56 tests across 8 files. [1.56s]
+[bun test apps/web/src/app apps/web/src/components/palette] exit 0 after 2s; last file: apps/web/src/components/palette/palette.test.tsx:; last pass/fail: ; last line: Ran 165 tests across 18 files. [1.86s]
+[bun test apps/web/src/components/job/tabs.test.tsx apps/web/src/components/palette/palette.test.tsx] exit 0 after 1s; last file: apps/web/src/components/palette/palette.test.tsx:; last pass/fail: ; last line: Ran 10 tests across 2 files. [1054.00ms]
+[env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u AGENT -u CLAUDE_AGENT_SDK_VERSION -u AI_AGENT bun test apps/web/src/components] exit 124 after 60s; last file: apps/web/src/components/home/home-ssr.test.tsx:; last pass/fail: (pass) homeSetupStep is the step /setup marks next, and stays quiet when only the first job or an optional step is left [0.59ms]; last line: apps/web/src/components/home/home-ssr.test.tsx:
+```
+
+Last 12 matching lines of the final run (components with agent env vars unset):
+
+```
+480:(pass) fuzzyScore > an empty query matches everything equally [0.02ms]
+481:(pass) fuzzyScore > a prefix beats a word start, which beats a substring, which beats a subsequence [0.06ms]
+482:(pass) fuzzyScore > it ignores case and matches letters in order across words [0.02ms]
+483:(pass) fuzzyScore > letters scattered across a long title do not match, but a tight run later in it does [0.03ms]
+484:(pass) rank > it drops items that do not match and puts the best first [0.05ms]
+485:(pass) rank > a later field can carry the match [0.02ms]
+486:(pass) rank > ties keep the input order [0.01ms]
+488:apps/web/src/components/home/home-model.test.ts:
+489:(pass) every starter has a bracketed placeholder for the composer to select [0.10ms]
+490:(pass) dayPartAt splits the day at 5, 12 and 18, and calls the small hours night [0.03ms]
+491:(pass) homeSetupStep is the step /setup marks next, and stays quiet when only the first job or an optional step is left [0.59ms]
+493:apps/web/src/components/home/home-ssr.test.tsx:
+```
 ## E: each directory alone
 
 ```
