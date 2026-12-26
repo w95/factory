@@ -1,5 +1,58 @@
 # Test stall diagnostic
 
+## Fix verification
+
+Test file `apps/web/src/components/home/home-ssr.test.tsx` taken from `origin/fix/home-ssr-self-contained` for these runs only; restored to HEAD afterwards. Each block: exit code, wall time, last 6 lines.
+
+```
+a exit 0 after 1s
+bun test v1.4.5 (a7733435c)
+
+ 5 pass
+ 0 fail
+ 22 expect() calls
+Ran 5 tests across 1 file. [769.00ms]
+```
+
+```
+b exit 0 after 5s
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ 396 pass
+ 0 fail
+ 1229 expect() calls
+Ran 396 tests across 52 files. [5.05s]
+```
+
+```
+c exit 0 after 10s
+
+ 707 pass
+ 444 skip
+ 0 fail
+ 2060 expect() calls
+Ran 1151 tests across 107 files. [9.11s]
+```
+
+```
+d exit 1 after 78s
+
+ 3205 pass
+ 1698 skip
+ 4 fail
+ 11372 expect() calls
+Ran 4907 tests across 330 files. [77.40s]
+```
+
+Failing tests in (d):
+
+```
+(fail) (unnamed) [89.49ms]
+(fail) (unnamed) [62.28ms]
+(fail) (unnamed) [77.23ms]
+(fail) (unnamed) [65.53ms]
+```
+
 ## F: dashboard subsets
 
 ```
