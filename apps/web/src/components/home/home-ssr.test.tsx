@@ -1,9 +1,13 @@
 import { type BoardCard, JobId, NO_JOB_SPEND, QuestionId, RepoFullName, type Stage } from "@factory/core";
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
+import * as navigation from "next/navigation";
 import { renderToString } from "react-dom/server";
-import { NewJobForm } from "@/app/(dashboard)/new-job-form";
-import { BoardProvider } from "../../live/board-provider";
-import { NeedsYouLink } from "./needs-you-link";
+
+// The composer reads the app router, which only a Next.js request mounts. Without this the file passes or fails by which test file ran before it.
+mock.module("next/navigation", () => ({ ...navigation, useRouter: () => ({ push: () => {} }) }));
+const { NewJobForm } = await import("@/app/(dashboard)/new-job-form");
+const { BoardProvider } = await import("../../live/board-provider");
+const { NeedsYouLink } = await import("./needs-you-link");
 
 const READ_AT = new Date("2026-12-13T12:00:00Z").getTime();
 const QUESTION = "Which base branch should the PR target, main or the release branch?";
