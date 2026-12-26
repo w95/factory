@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isLargerSandboxPlan, largerSandboxPlans, nextSandboxPlan, SANDBOX_MEMORY_ENV_NAMES, SANDBOX_MEMORY_RESERVE_MB, SANDBOX_PLAN_SIZE, SANDBOX_PLANS, sandboxMemoryEnv, sandboxPlanFor, sandboxPlanLabel } from "./sandbox-plan";
+import { isLargerSandboxPlan, largerSandboxPlans, nextSandboxPlan, SANDBOX_MEMORY_ENV_NAMES, SANDBOX_MEMORY_RESERVE_MB, SANDBOX_PLAN_SIZE, SANDBOX_PLANS, sandboxMemoryEnv, sandboxMemoryLimitMb, sandboxPlanFor, sandboxPlanLabel } from "./sandbox-plan";
 
 describe("sandbox plans", () => {
   test("the ladder never shrinks in CPU or memory, so a higher rank is never a smaller sandbox", () => {
@@ -31,6 +31,14 @@ describe("sandbox plans", () => {
       expect(limitMb).toBe(Number(env.FACTORY_SANDBOX_MEMORY_MB) - SANDBOX_MEMORY_RESERVE_MB);
       expect(limitMb).toBeGreaterThan(Number(env.FACTORY_SANDBOX_MEMORY_MB) / 2);
       expect(Object.keys(env).sort()).toEqual([...SANDBOX_MEMORY_ENV_NAMES].sort());
+    }
+  });
+
+  test("every plan's GOMEMLIMIT is in MiB and equals the plan's memory limit", () => {
+    for (const plan of SANDBOX_PLANS) {
+      const { GOMEMLIMIT } = sandboxMemoryEnv(plan);
+      expect(GOMEMLIMIT.endsWith("MiB")).toBe(true);
+      expect(Number(GOMEMLIMIT.slice(0, -"MiB".length))).toBe(sandboxMemoryLimitMb(plan));
     }
   });
 
