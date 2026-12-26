@@ -1,5 +1,30 @@
 # Test stall diagnostic
 
+## D: files after palette.test.tsx
+
+```
+ALL TOGETHER exit 0 after 4s; 6 lines; last: Ran 226 tests across 19 files. [3.21s]
+apps/web/src/app/(dashboard)/settings/actions.test.ts exit 0 after 0s; last: Ran 18 tests across 1 file. [203.00ms]
+apps/web/src/app/(dashboard)/repos/policy-action.test.ts exit 0 after 0s; last: Ran 15 tests across 1 file. [187.00ms]
+apps/web/src/app/(dashboard)/repos/actions.test.ts exit 0 after 0s; last: Ran 25 tests across 1 file. [191.00ms]
+apps/web/src/app/(dashboard)/health/base-snapshot-actions.test.ts exit 0 after 0s; last: Ran 6 tests across 1 file. [182.00ms]
+apps/web/src/components/job/review/message.test.ts exit 0 after 0s; last: Ran 8 tests across 1 file. [42.00ms]
+apps/web/src/components/job/review/lines.test.ts exit 0 after 0s; last: Ran 10 tests across 1 file. [5.00ms]
+apps/web/src/components/job/review/code-review.test.tsx exit 0 after 3s; last: Ran 18 tests across 1 file. [2.63s]
+apps/web/src/components/job/replay/model.test.ts exit 0 after 1s; last: Ran 28 tests across 1 file. [484.00ms]
+apps/web/src/components/job/replay/agent-text.test.ts exit 0 after 0s; last: Ran 8 tests across 1 file. [158.00ms]
+apps/web/src/components/job/replay/run-replay.test.tsx exit 0 after 0s; last: Ran 28 tests across 1 file. [670.00ms]
+apps/web/src/app/(dashboard)/settings/harnesses/actions.test.ts exit 0 after 1s; last: Ran 8 tests across 1 file. [176.00ms]
+apps/web/src/app/(dashboard)/settings/mcp/actions.test.ts exit 0 after 0s; last: Ran 5 tests across 1 file. [184.00ms]
+apps/web/src/app/(dashboard)/settings/members/actions.test.ts exit 0 after 0s; last: Ran 8 tests across 1 file. [276.00ms]
+apps/web/src/app/(dashboard)/settings/account/actions.test.ts exit 0 after 0s; last: Ran 8 tests across 1 file. [179.00ms]
+apps/web/src/app/(dashboard)/setup/linear/actions.test.ts exit 0 after 0s; last: Ran 9 tests across 1 file. [168.00ms]
+apps/web/src/app/(dashboard)/setup/slack/actions.test.ts exit 0 after 1s; last: Ran 12 tests across 1 file. [170.00ms]
+apps/web/src/app/(dashboard)/setup/github-app/actions.test.ts exit 0 after 0s; last: Ran 4 tests across 1 file. [184.00ms]
+apps/web/src/app/(dashboard)/setup/github-app/webhook-copy.test.ts exit 0 after 0s; last: Ran 3 tests across 1 file. [5.00ms]
+apps/web/src/app/(dashboard)/setup/encryption-key/actions.test.ts exit 0 after 0s; last: Ran 5 tests across 1 file. [185.00ms]
+```
+
 ## A: last test files in the timed-out full run
 
 ```
