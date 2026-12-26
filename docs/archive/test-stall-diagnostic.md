@@ -1,5 +1,50 @@
 # Test stall diagnostic
 
+## E: each directory alone
+
+```
+[apps/web] exit 124 after 90s; last file named: apps/web/src/components/palette/palette.test.tsx:; last line: This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.d
+[apps/workflows] exit 0 after 3s; last file named: ; last line: Ran 881 tests across 59 files. [2.88s]
+[packages/driver] exit 1 after 42s; last file named: packages/driver/src/bin/contained.test.ts:; last line: Ran 223 tests across 20 files. [41.41s]
+[packages/sandbox] exit 0 after 0s; last file named: ; last line: Ran 52 tests across 5 files. [484.00ms]
+[packages/github] exit 0 after 8s; last file named: ; last line: Ran 176 tests across 9 files. [7.97s]
+[packages/sources] exit 0 after 1s; last file named: ; last line: Ran 189 tests across 13 files. [537.00ms]
+[packages/testing] exit 0 after 13s; last file named: ; last line: Ran 18 tests across 3 files. [13.64s]
+[apps/reconcile] exit 0 after 0s; last file named: ; last line: Ran 5 tests across 1 file. [127.00ms]
+[tests] exit 0 after 1s; last file named: ; last line: Ran 92 tests across 5 files. [651.00ms]
+```
+
+Last 25 lines of stalled-apps_web.log:
+
+```
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ScrollAreaRoot inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ScrollAreaRoot inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+```
+
+
 ## D: files after palette.test.tsx
 
 ```
