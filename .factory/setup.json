@@ -1,0 +1,5 @@
+{
+  "setup": ["bun install --frozen-lockfile"],
+  "checks": {},
+  "hosts": ["fonts.googleapis.com", "fonts.gstatic.com"]
+}
