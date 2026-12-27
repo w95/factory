@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { removeTestContainer, runTestContainer } from "@factory/testing";
+import { removeTestContainer, runTestContainer, SKIP_DB_TESTS } from "@factory/testing";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,6 +78,7 @@ const resetVictims = () =>
 const victims = () => root("stat -c '%u %a %s' /root-victim.txt /root-victim-dir /root-victim-dir/keep && cat /root-victim.txt");
 
 beforeAll(() => {
+  if (SKIP_DB_TESTS) return;
   dist = mkdtempSync(`${tmpdir()}/lens-contained-`);
   chmodSync(dist, 0o755);
   const build = spawnSync("bun", [BUILD_SCRIPT, dist], { stdio: ["ignore", "ignore", "pipe"] });
@@ -98,7 +99,7 @@ afterAll(() => {
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
-describe("the inspector as root with git as the agent uid, in a Debian container", () => {
+describe.skipIf(SKIP_DB_TESTS)("the inspector as root with git as the agent uid, in a Debian container", () => {
   test("reads as the agent uid, leaves the agent's .git and /tmp as they were", () => {
     const before = fingerprint();
     const [diff, tree, file] = inspectLoop([request({ verb: "diff" }), request({ verb: "tree", rev: "work" }), request({ verb: "file", rev: "work", path: "new.txt" })]);

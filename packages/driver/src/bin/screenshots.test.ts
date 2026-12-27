@@ -1,7 +1,7 @@
 import { SCREENSHOT_LIMITS, ScreenshotReadout, TurnId } from "@factory/core";
 import { parseLine } from "@factory/events";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { removeTestContainer, runTestContainer } from "@factory/testing";
+import { removeTestContainer, runTestContainer, SKIP_DB_TESTS } from "@factory/testing";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
@@ -34,6 +34,7 @@ const asRoot = (script: string, input?: string) => ok(["exec", "-i", container, 
 const asRunner = (script: string, input?: string) => ok(["exec", "-i", "-u", "runner", container, "bash", "-c", script], input);
 
 beforeAll(() => {
+  if (SKIP_DB_TESTS) return;
   dist = mkdtempSync(`${tmpdir()}/driver-screenshots-`);
   chmodSync(dist, 0o755);
   const build = spawnSync("bun", [BUILD_SCRIPT, dist], { stdio: ["ignore", "ignore", "pipe"] });
@@ -75,7 +76,7 @@ function readOut(turn: TurnId, names: string[]): { status: number | null; readou
 
 const leaksSecret = (raw: string) => raw.includes(SECRET) || raw.includes(Buffer.from(SECRET).toString("base64").slice(0, 16));
 
-describe("driver.mjs screenshots as root, reading as the agent uid in a Debian container", () => {
+describe.skipIf(SKIP_DB_TESTS)("driver.mjs screenshots as root, reading as the agent uid in a Debian container", () => {
   test("a claimed PNG comes back byte for byte, in a readout only root can read", () => {
     const { turn, paths, dir } = newTurn();
     asRunner(`mkdir -p ${dir}`);
@@ -157,7 +158,7 @@ async function runTurn(turn: TurnId): Promise<void> {
   }
 }
 
-describe("the turn's screenshot directory", () => {
+describe.skipIf(SKIP_DB_TESTS)("the turn's screenshot directory", () => {
   test("a turn starts with its own empty directory, 0700 and the agent's", async () => {
     const { turn, dir } = newTurn();
     asRunner(`mkdir -p ${dir} && touch ${dir}/stale.png`);

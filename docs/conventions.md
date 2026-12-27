@@ -18,7 +18,7 @@ Run these from the repo root before you push.
 
 - `postgres:17`. `packages/testing/src/postgres.ts` starts one throwaway container per test process and removes it when the process exits. Set `TEST_DATABASE_URL` to use a server you already run instead. Set `SKIP_DB_TESTS=1` to skip every `describeDb` suite. Without either, a missing Docker fails the Postgres tests. It does not skip them.
 - `redis:7.4-alpine`, started by `packages/testing/src/redis.ts`. It has no skip flag.
-- `node:24-bookworm-slim`, used by the driver's container tests such as `packages/driver/src/bin/contained.test.ts`. They have no skip flag.
+- `node:24-bookworm-slim`, used by the driver's container tests such as `packages/driver/src/bin/contained.test.ts`. `SKIP_DB_TESTS=1` skips them too. Without it, a missing Docker fails them.
 
 Every test container starts through `runTestContainer` in `packages/testing/src/containers.ts`. It labels the container `software-factory-test` with its owning process (pid and start time). A reaper removes the container once that process is gone, however it ended. The reaper is forked twice, because bun kills every process a test file spawned when one of its tests times out, and a supervisor's tree kill follows parent pids. As a backstop, each test process first sweeps labeled containers whose owner is gone. The sweep never touches a container without that label. Start a new test container through `runTestContainer`, not `docker run`.
 

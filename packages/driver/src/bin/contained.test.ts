@@ -1,7 +1,7 @@
 import { type LoginProviderId, TurnId } from "@factory/core";
 import { type AgentEvent, parseLine } from "@factory/events";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { removeTestContainer, runTestContainer } from "@factory/testing";
+import { removeTestContainer, runTestContainer, SKIP_DB_TESTS } from "@factory/testing";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +36,7 @@ const inContainer = (script: string, input?: string) => docker(["exec", "-i", co
 const asRunner = (script: string) => docker(["exec", "-u", "runner", container, "bash", "-c", script]);
 
 beforeAll(() => {
+  if (SKIP_DB_TESTS) return;
   dist = mkdtempSync(`${tmpdir()}/driver-contained-`);
   chmodSync(dist, 0o755);
   const build = spawnSync("bun", [BUILD_SCRIPT, dist], { stdio: ["ignore", "ignore", "pipe"] });
@@ -112,7 +113,7 @@ async function idleAgentLimits(launcher: string[] = []) {
   return { limits, all: await finished(events, 30_000) };
 }
 
-describe("the agent contained by Linux rlimits as its own user, with the driver as root in a Debian container", () => {
+describe.skipIf(SKIP_DB_TESTS)("the agent contained by Linux rlimits as its own user, with the driver as root in a Debian container", () => {
   test("the agent runs under the turn's process, file size and open file limits", async () => {
     const { limits } = await idleAgentLimits();
     expect(limits).toMatch(new RegExp(`Max processes\\s+${TURN_LIMITS.agentTasks}\\s+${TURN_LIMITS.agentTasks}\\s`));
