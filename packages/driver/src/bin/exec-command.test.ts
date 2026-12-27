@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { removeTestContainer, runTestContainer } from "@factory/testing";
+import { removeTestContainer, runTestContainer, SKIP_DB_TESTS } from "@factory/testing";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -69,6 +69,7 @@ async function until(check: () => boolean, ms = 10_000) {
 }
 
 beforeAll(() => {
+  if (SKIP_DB_TESTS) return;
   dist = mkdtempSync(`${tmpdir()}/exec-command-`);
   chmodSync(dist, 0o755);
   const build = spawnSync("bun", [BUILD_SCRIPT, dist], { stdio: ["ignore", "ignore", "pipe"] });
@@ -82,7 +83,7 @@ afterAll(() => {
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
-describe("driver exec-command as root in a Debian container", () => {
+describe.skipIf(SKIP_DB_TESTS)("driver exec-command as root in a Debian container", () => {
   test("runs as the agent uid and never root, the environment holds PATH, HOME and the command's marker only, and a 3 s command is killed at a 2 s wall (120 s in production)", () => {
     const who = execCommand(
       [
