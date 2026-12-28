@@ -88,6 +88,14 @@ describe("apps/web write boundary", () => {
     "resolveSlackMessage",
     "failSlackMessage",
     "retryStuckSlackMessages",
+    "telegramCredentials",
+    "claimTelegramMessage",
+    "reopenTelegramMessage",
+    "openTelegramMessage",
+    "editTelegramMessage",
+    "resolveTelegramMessage",
+    "failTelegramMessage",
+    "settleTelegramConnection",
   ])("refuses importing %p from @factory/db", async (name) => {
     expect(await coreErrors(`import { ${name} } from "@factory/db";\nexport const x = ${name};`, "apps/web/src/jobs/probe.ts")).toEqual(["no-restricted-imports"]);
   });
@@ -154,6 +162,8 @@ describe("apps/web write boundary", () => {
     ['export const x = () => import("@factory/sources/link");', "apps/web/src/github/probe.ts", "no-restricted-syntax"],
     ['import { slackApi } from "@factory/sources/slack-api";\nexport const x = slackApi;', "apps/web/src/slack/probe.ts", "no-restricted-imports"],
     ['export const x = () => import("@factory/sources/slack-api");', "apps/web/src/slack/probe.ts", "no-restricted-syntax"],
+    ['import { telegramApi } from "@factory/sources/telegram-api";\nexport const x = telegramApi;', "apps/web/src/telegram/probe.ts", "no-restricted-imports"],
+    ['export const x = () => import("@factory/sources/telegram-api");', "apps/web/src/telegram/probe.ts", "no-restricted-syntax"],
   ])("apps/web may not import the source link, which holds source credentials: %p in %p", async (code, file, rule) => {
     expect(await coreErrors(code, file)).toEqual([rule]);
   });

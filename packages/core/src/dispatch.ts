@@ -3,7 +3,7 @@ import type { AttemptNumber, JobId, RepoFullName, TurnId } from "./ids";
 import type { ExternalSource } from "./source-ref";
 import { isTerminalTurn, type TurnState } from "./turns";
 
-export type TaskName = "runTurn" | "openPr" | "advanceJob" | "reconcile" | "configureWebhook" | "runCommand" | "connectLogin" | "syncRepo" | "buildBaseSnapshot" | "runChecks" | "buildWarmSnapshot" | "ingestSource" | "pollSources" | "retention" | "connectLinear" | "connectSlack" | "slackSync";
+export type TaskName = "runTurn" | "openPr" | "advanceJob" | "reconcile" | "configureWebhook" | "runCommand" | "connectLogin" | "syncRepo" | "buildBaseSnapshot" | "runChecks" | "buildWarmSnapshot" | "ingestSource" | "pollSources" | "retention" | "connectLinear" | "connectSlack" | "slackSync" | "telegramSync";
 export type RunStatus = "pending" | "running" | "succeeded" | "failed" | "canceled" | "unknown";
 
 export interface TaskStarter {
@@ -35,7 +35,7 @@ export interface RetryPolicy {
   backoffScaling: number;
 }
 
-export const TASK_TIMEOUT_SECONDS = { runTurn: 4 * 3_600, openPr: 1_800, advanceJob: 900, reconcile: 300, configureWebhook: 120, runCommand: 300, connectLogin: 35 * 60, syncRepo: 120, buildBaseSnapshot: 3_600, runChecks: 7_200, buildWarmSnapshot: 3_600, ingestSource: 120, pollSources: 240, retention: 300, connectLinear: 120, connectSlack: 60, slackSync: 120 } as const satisfies Record<TaskName, number>;
+export const TASK_TIMEOUT_SECONDS = { runTurn: 4 * 3_600, openPr: 1_800, advanceJob: 900, reconcile: 300, configureWebhook: 120, runCommand: 300, connectLogin: 35 * 60, syncRepo: 120, buildBaseSnapshot: 3_600, runChecks: 7_200, buildWarmSnapshot: 3_600, ingestSource: 120, pollSources: 240, retention: 300, connectLinear: 120, connectSlack: 60, slackSync: 120, telegramSync: 120 } as const satisfies Record<TaskName, number>;
 
 export const RETRY = {
   runTurn: { maxRetries: 6, waitDurationMs: 5_000, backoffScaling: 2 },
@@ -55,10 +55,11 @@ export const RETRY = {
   connectLinear: { maxRetries: 2, waitDurationMs: 5_000, backoffScaling: 2 },
   connectSlack: { maxRetries: 2, waitDurationMs: 5_000, backoffScaling: 2 },
   slackSync: { maxRetries: 0, waitDurationMs: 1_000, backoffScaling: 1 },
+  telegramSync: { maxRetries: 0, waitDurationMs: 1_000, backoffScaling: 1 },
 } as const satisfies Record<TaskName, RetryPolicy>;
 
 /** Tasks a schedule runs again; a run that misses the schema leaves the next scheduled run to catch up. */
-const SCHEDULED: ReadonlySet<TaskName> = new Set(["reconcile", "pollSources", "retention", "slackSync"]);
+const SCHEDULED: ReadonlySet<TaskName> = new Set(["reconcile", "pollSources", "retention", "slackSync", "telegramSync"]);
 
 /** The wait of a task with a later attempt, and of the ops tasks a person reruns by hand. */
 export const BRIEF_SCHEMA_WAIT_MS = 30_000;
@@ -99,6 +100,8 @@ export type KickReason = { cause: "intent" | "turn" | "pr" | "claim" | "slot" | 
 export const kickKey = (job: JobId, r: KickReason): string => `advanceJob:${job}:${r.cause}:${r.id}`;
 
 export const connectSlackKey = (savedAt: Date): string => `connectSlack:${savedAt.getTime()}`;
+
+export const telegramSyncKey = (minute: Date): string => `telegramSync:${Math.floor(minute.getTime() / 60_000)}`;
 
 export const slackSyncKey = (cause: { minute: Date } | { delivery: string }): string => ("minute" in cause ? `slackSync:${Math.floor(cause.minute.getTime() / 60_000)}` : `slackSync:${cause.delivery}`);
 

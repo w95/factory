@@ -43,7 +43,7 @@ export async function readGate(db: Queryable): Promise<GateReading> {
     select
       (select min(wake_at) from job_wakes) as next_wake_at,
       (select at from heartbeats where name = 'reconcile') as tick_at,
-      exists (select 1 from source_connections where source = 'slack' and state = 'connected') as slack`);
+      (exists (select 1 from source_connections where source = 'slack' and state = 'connected') or exists (select 1 from telegram_connection where state <> 'failed')) as slack`);
   const row = rows[0];
   const date = (value: string | Date | null | undefined) => (value ? new Date(value) : null);
   return { nextWakeAt: date(row?.next_wake_at), tickAt: date(row?.tick_at), slackConnected: row?.slack === true };

@@ -4,8 +4,9 @@ import { and, eq, lt, ne, type SQL, sql } from "drizzle-orm";
 import { loadBoardRow } from "./board";
 import { unremovedCheckpoints } from "./checkpoint-removal";
 import type { Db, Queryable, Tx } from "./pool";
-import { attempts, jobs, jobWakes, merges, prunedJobs, prunedTurns, retentionCursor, slackMessages, turns } from "./schema";
+import { attempts, jobs, jobWakes, merges, prunedJobs, prunedTurns, retentionCursor, slackMessages, telegramMessages, turns } from "./schema";
 import { slackNotifies } from "./slack-messages";
+import { telegramNotifies } from "./telegram";
 import { jobSpends, meteringOfRow, prunedAwakeOf, prunedTurnMetering, turnSpendUsd } from "./spend";
 import { insertEvents } from "./store";
 import { jobStream } from "./streams";
@@ -75,7 +76,7 @@ export function retainJob(db: Db, job: JobId, now: Date, policy: RetentionPolicy
         await insertEvents(tx, jobStream(job), [{ type: jobArchived, source: "workflows", payload: { move_id: step.moveId }, idempotencyKey: `job-archived:${job}:${step.moveId}` }]);
         return "archived";
       case "prune":
-        if (await slackCanStillResolve(tx, job)) return "kept";
+        if ((await slackCanStillResolve(tx, job)) || (await telegramCanStillResolve(tx, job))) return "kept";
         if (await unremovedCheckpoints(tx, job)) return "checkpoints";
         await pruneJob(tx, job, step.awake);
         return "pruned";
@@ -94,6 +95,15 @@ async function slackCanStillResolve(tx: Tx, job: JobId): Promise<boolean> {
     .where(and(eq(slackMessages.job, job), ne(slackMessages.state, "resolved"), lt(slackMessages.failures, SLACK_SYNC.maxFailures)))
     .limit(1);
   return row !== undefined && (await slackNotifies(tx));
+}
+
+async function telegramCanStillResolve(tx: Tx, job: JobId): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: telegramMessages.id })
+    .from(telegramMessages)
+    .where(and(eq(telegramMessages.job, job), ne(telegramMessages.state, "resolved"), lt(telegramMessages.failures, SLACK_SYNC.maxFailures)))
+    .limit(1);
+  return row !== undefined && (await telegramNotifies(tx));
 }
 
 async function pruneJob(tx: Tx, job: JobId, awake: readonly SettledWindow[]): Promise<void> {
@@ -124,6 +134,7 @@ async function pruneJob(tx: Tx, job: JobId, awake: readonly SettledWindow[]): Pr
   await tx.delete(turns).where(eq(turns.job, job));
   await tx.delete(jobWakes).where(eq(jobWakes.job, job));
   await tx.delete(slackMessages).where(eq(slackMessages.job, job));
+  await tx.delete(telegramMessages).where(eq(telegramMessages.job, job));
   await tx.delete(jobs).where(eq(jobs.id, job));
 }
 

@@ -4,6 +4,7 @@ import {
   pollSourcesKey,
   retentionKey,
   slackSyncKey,
+  telegramSyncKey,
   snapshotBuildState,
   type ProvisionHash,
   SandboxGroupId,
@@ -22,6 +23,7 @@ import { abandonStaleBaseSnapshotBuilds, abandonStaleWarmSnapshotBuilds, baseSna
 import { BUILD_LEASE, factoryGroupIn, SANDBOX_STATUSES, type SandboxClient, type SandboxInfo, terminateBuilder } from "@factory/sandbox";
 import { z } from "zod";
 import { slackPlan } from "../slack/slack-sync";
+import { telegramPlan } from "../telegram/telegram-sync";
 import { deleteWarmSnapshots, ensureWarmBuild, type WarmStart } from "../warm/build-warm-snapshot";
 
 export const ReconcileInput = z.strictObject({ at: z.iso.datetime({ offset: true }) });
@@ -59,6 +61,7 @@ export interface ReconcileTick {
   poll: Scheduled<{ runId: string }>;
   retention: Scheduled<{ runId: string }>;
   slack: Step<{ ops: number; runId: string | null }>;
+  telegram: Step<{ ops: number; runId: string | null }>;
   facts: Step<{ repaired: number; busy: number }>;
 }
 
@@ -130,6 +133,13 @@ async function syncSlack(deps: ReconcileDeps, at: Date) {
   return { ops: ops.length, runId };
 }
 
+async function syncTelegram(deps: ReconcileDeps, at: Date) {
+  const { ops, checking } = await telegramPlan(deps.db, deps.clock());
+  if (ops.length === 0 && !checking) return { ops: 0, runId: null };
+  const { runId } = await deps.tasks.start("telegramSync", [{ at: at.toISOString() }], telegramSyncKey(at));
+  return { ops: ops.length, runId };
+}
+
 async function sweepAndCount(deps: ReconcileDeps, at: Date): Promise<SweepReading> {
   const listed = await deps.sandboxes.listAll({ status: LIVE_SANDBOX });
   const owners = await sandboxOwners(deps.db, listed.flatMap((s) => (s.name ? [s.name] : [])));
@@ -180,6 +190,7 @@ export async function reconcile(deps: ReconcileDeps, input: ReconcileInput): Pro
     poll: due.poll ? await isolated(() => deps.tasks.start("pollSources", [{ at: input.at }], pollSourcesKey(at))) : "not_this_minute",
     retention: due.retention ? await isolated(() => deps.tasks.start("retention", [{ at: input.at }], retentionKey(at))) : "not_this_minute",
     slack: await isolated(() => syncSlack(deps, at)),
+    telegram: await isolated(() => syncTelegram(deps, at)),
     facts: await isolated(() => repairBoardFacts(deps.db, RECONCILE.factRepairsPerTick)),
   };
   deps.log("reconcile tick", { at: input.at, ...tick });

@@ -4,6 +4,7 @@ import { resealGitHubApp } from "./github-app";
 import { resealMcpServers } from "./mcp";
 import { resealRepoSecrets } from "./repo-secrets";
 import { resealSourceConnections } from "./source-connections";
+import { resealTelegramConnection } from "./telegram";
 import { drainBoardFacts } from "./board-facts";
 import { migrate } from "./migrate";
 import { createDatabase } from "./pool";
@@ -64,6 +65,7 @@ switch (command) {
       console.log(`repo_secrets.sealed: ${JSON.stringify(await resealRepoSecrets(database.db, keys))}`);
       console.log(`mcp_servers.sealed: ${JSON.stringify(await resealMcpServers(database.db, keys))}`);
       console.log(`source_connections.inbound and outbound: ${JSON.stringify(await resealSourceConnections(database.db, keys))}`);
+      console.log(`telegram_connection.bot_token: ${await resealTelegramConnection(database.db, keys)}`);
     } finally {
       await database.end();
     }

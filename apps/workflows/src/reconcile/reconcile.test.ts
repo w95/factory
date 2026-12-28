@@ -442,7 +442,7 @@ describeDb("reconcile against Postgres", () => {
     const beats = await readHeartbeats(pg.db);
     expect(beats.sweep, "the sweep's reading stays until the next sweep").toEqual({ at: tenth, reading: { listed: 3, group: { state: "counted", inGroup: 2, limit: 4 }, swept: {} } });
     expect(beats.tick?.at).toEqual(off);
-    expect(beats.tick?.steps.map((step) => `${step.name}:${step.state}`)).toEqual(["kicks:ran", "builds:ran", "recipes:ran", "warm:ran", "sweep:skipped", "prune:skipped", "poll:skipped", "retention:skipped", "slack:ran", "facts:ran"]);
+    expect(beats.tick?.steps.map((step) => `${step.name}:${step.state}`)).toEqual(["kicks:ran", "builds:ran", "recipes:ran", "warm:ran", "sweep:skipped", "prune:skipped", "poll:skipped", "retention:skipped", "slack:ran", "telegram:ran", "facts:ran"]);
   });
 
   test("a failing step is reported and the steps after it still run", async () => {
