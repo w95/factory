@@ -526,6 +526,13 @@
       "when": 1798232599065,
       "tag": "0074_memory_limit_note",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798454294993,
+      "tag": "0075_pretty_devos",
+      "breakpoints": true
     }
   ]
 }

@@ -34,6 +34,7 @@ import type { ConfigureWebhookDeps } from "./ops/configure-webhook";
 import type { RetentionDeps } from "./ops/retention";
 import type { ConnectSlackDeps } from "./ops/connect-slack";
 import type { SlackSyncDeps } from "./slack/slack-sync";
+import type { TelegramSyncDeps } from "./telegram/telegram-sync";
 import type { PrDeps } from "./pr/open-pr";
 import type { ReconcileDeps } from "./reconcile/reconcile";
 import type { SyncRepoDeps } from "./repo/sync-repo";
@@ -372,6 +373,24 @@ export async function withSlackSyncDeps<T>(runId: string, run: (deps: SlackSyncD
       clock: () => new Date(),
       runId,
       log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "slack", msg, ...fields })),
+    });
+  } finally {
+    await database.end();
+  }
+}
+
+export async function withTelegramSyncDeps<T>(runId: string, run: (deps: TelegramSyncDeps) => Promise<T>, env: Env = process.env): Promise<T> {
+  required(env, "DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY");
+  const baseUrl = env.FACTORY_PUBLIC_URL ?? (await webServiceUrl(env.RENDER_API_KEY as string, env));
+  const database = await openCurrentDatabase(env.DATABASE_URL as string, 1, schemaWaitMs("telegramSync"));
+  try {
+    return await run({
+      db: database.db,
+      keys: sealingKeysFrom(env),
+      baseUrl,
+      clock: () => new Date(),
+      runId,
+      log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "telegram", msg, ...fields })),
     });
   } finally {
     await database.end();

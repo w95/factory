@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./link": "./src/link.ts",
-    "./slack-api": "./src/slack/api.ts"
+    "./slack-api": "./src/slack/api.ts",
+    "./telegram-api": "./src/telegram/api.ts"
   },
   "dependencies": {
     "@factory/core": "workspace:*",
