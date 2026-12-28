@@ -1,4 +1,5 @@
 import { type SetupStep, type SetupStepId, setupRemaining } from "@factory/core";
+import { telegramConnectionInfo } from "@factory/db";
 import { ChevronRightIcon, ListChecksIcon } from "lucide-react";
 import Link from "next/link";
 import { ConnectionHeader, type ConnectionTone } from "@/components/kit/connection";
@@ -6,6 +7,7 @@ import { SettingsHeader, SettingsSection } from "@/components/kit/settings";
 import { settingsSection } from "@/components/settings/sections";
 import { Button } from "@/components/ui/button";
 import { requireCan } from "../../../../principal";
+import { db } from "../../../../services";
 import { setupSteps } from "../../../../setup-steps";
 import { pageTitle } from "@/lib/page-title";
 
@@ -42,6 +44,8 @@ export default async function IntegrationsPage() {
   await requireCan("change_settings");
   const steps = await setupSteps();
   const remaining = setupRemaining(steps);
+  const telegram = await telegramConnectionInfo(db().db);
+  const telegramStatus: Status = telegram === null ? "none" : telegram.state === "connecting" ? "checking" : telegram.state;
   const { label, description } = settingsSection("/settings/integrations");
   return (
     <>
@@ -68,6 +72,21 @@ export default async function IntegrationsPage() {
               </li>
             );
           })}
+          <li data-integration="telegram" data-state={telegramStatus}>
+            <ConnectionHeader
+              label="Telegram"
+              tone={TONE[telegramStatus].tone}
+              status={
+                <>
+                  <span className="text-foreground">{TONE[telegramStatus].label}</span> · {telegram?.state === "failed" && telegram.detail ? telegram.detail : "Questions, reviews and failures as Telegram messages."}
+                </>
+              }
+            >
+              <Button variant="outline" size="sm" render={<Link href="/setup/telegram" aria-label="Open Telegram setup" />}>
+                {TONE[telegramStatus].action}
+              </Button>
+            </ConnectionHeader>
+          </li>
         </ul>
       </SettingsSection>
       <SettingsSection title="Setup checklist">

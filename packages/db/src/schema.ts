@@ -526,6 +526,45 @@ export const slackMessages = pgTable(
   (t) => [check("slack_messages_state", sql`${t.state} in ('posting', 'open', 'resolved')`), index("slack_messages_unresolved").on(t.state).where(sql`${t.state} <> 'resolved'`), index("slack_messages_job").on(t.job)],
 );
 
+/** The one Telegram bot the factory notifies through. `bot_token` is sealed: only Workflow tasks unseal it. */
+export const telegramConnection = pgTable(
+  "telegram_connection",
+  {
+    id: text("id").primaryKey().default("telegram"),
+    chatId: text("chat_id").notNull(),
+    botToken: text("bot_token").notNull(),
+    state: text("state").$type<SourceConnectionState>().notNull(),
+    detail: text("detail"),
+    notifyFrom: timestamp("notify_from", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+    updatedBy: text("updated_by").$type<ActorId>().notNull(),
+  },
+  (t) => [check("telegram_connection_singleton", sql`${t.id} = 'telegram'`), check("telegram_connection_state", sql`${t.state} in ('connecting', 'connected', 'failed')`)],
+);
+
+/** One Telegram message per inbox item, posted once and edited in place. `message_id` is the Telegram message id. */
+export const telegramMessages = pgTable(
+  "telegram_messages",
+  {
+    id: text("id").primaryKey(),
+    itemKey: text("item_key").$type<ItemKey>().notNull().unique(),
+    job: text("job").$type<JobId>().notNull(),
+    kind: text("kind").$type<SlackKind>().notNull(),
+    chatId: text("chat_id").notNull(),
+    messageId: text("message_id"),
+    state: text("state").$type<SlackMessageState>().notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    resolution: text("resolution"),
+    firstClaimedAt: timestamp("first_claimed_at", { withTimezone: true }).notNull(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull(),
+    claimedBy: text("claimed_by").notNull(),
+    failures: integer("failures").notNull().default(0),
+    lastError: text("last_error"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [check("telegram_messages_state", sql`${t.state} in ('posting', 'open', 'resolved')`), index("telegram_messages_unresolved").on(t.state).where(sql`${t.state} <> 'resolved'`), index("telegram_messages_job").on(t.job)],
+);
+
 export const connectionLogins = pgTable(
   "connection_logins",
   {

@@ -38,6 +38,8 @@ const WEB_SANDBOX =
 const WEB_RAW_API = "apps/web/src/services.ts is the one place that holds the raw sandbox API, to build the Lens from it.";
 const WEB_SOURCE_LINK =
   "apps/web may not import @factory/sources/link or @factory/sources/slack-api: a source link and the Slack Web API client write to the source with its credentials, which belongs to Workflow tasks. The web app parses deliveries with @factory/sources.";
+const WEB_TELEGRAM =
+  "apps/web saves the Telegram connection with saveTelegramConnection and reads it with telegramConnectionInfo. telegramSync posts, edits and resolves messages with the sealed bot token, so only Workflow tasks claim rows or unseal it.";
 const WEB_BY_NAME ="apps/web imports a package by its @factory name, so the boundary rules above apply to it.";
 const WEB_CHILD_PROCESS =
   "apps/web starts no processes: apps/web/src/lens/local-lens.ts is the one place that may, to read the local workflow server's sandboxes on disk.";
@@ -56,20 +58,25 @@ const webImports = (sandbox, processes = NO_CHILD_PROCESS, mcp = MCP_GATEWAY_ONL
         importNames: ["claimSlackMessage", "reopenSlackMessage", "openSlackMessage", "editSlackMessage", "resolveSlackMessage", "failSlackMessage", "retryStuckSlackMessages"],
         message: WEB_SLACK_MESSAGES,
       },
+      {
+        name: "@factory/db",
+        importNames: ["telegramCredentials", "claimTelegramMessage", "reopenTelegramMessage", "openTelegramMessage", "editTelegramMessage", "resolveTelegramMessage", "failTelegramMessage", "settleTelegramConnection"],
+        message: WEB_TELEGRAM,
+      },
       sandbox,
       ...processes,
       ...mcp,
     ],
     patterns: [
       { regex: "^@factory/driver(?!/lens$)", message: WEB_SANDBOX },
-      { regex: "^@factory/sources/(link|slack-api)$", message: WEB_SOURCE_LINK },
+      { regex: "^@factory/sources/(link|slack-api|telegram-api)$", message: WEB_SOURCE_LINK },
       { regex: "^\\.{1,2}/(.*/)?packages/", message: WEB_BY_NAME },
     ],
   },
 ];
 const WEB_DYNAMIC = [
   { selector: "ImportExpression[source.value=/^@factory\\/(sandbox|driver)(\\/|$)/]", message: WEB_SANDBOX },
-  { selector: "ImportExpression[source.value=/^@factory\\/sources\\/(link|slack-api)$/]", message: WEB_SOURCE_LINK },
+  { selector: "ImportExpression[source.value=/^@factory\\/sources\\/(link|slack-api|telegram-api)$/]", message: WEB_SOURCE_LINK },
   { selector: "ImportExpression[source.type!='Literal']", message: WEB_BY_NAME },
   { selector: "CallExpression[callee.name='require']", message: WEB_BY_NAME },
 ];

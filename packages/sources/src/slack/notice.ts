@@ -20,16 +20,16 @@ export const NOTICE_EVENT = "factory_notice";
 
 export const slackRowId = (key: ItemKey) => createHash("sha256").update(key).digest("hex").slice(0, 16);
 
-const EMOJI: Record<SlackKind, string> = { question: "❓", review: "👀", failed: "❌", revert_failed: "🚨" };
-const LABELS: Record<SlackKind, string> = { question: "Question", review: "Ready for review", failed: "Failed", revert_failed: "Revert failed" };
+export const EMOJI: Record<SlackKind, string> = { question: "❓", review: "👀", failed: "❌", revert_failed: "🚨" };
+export const LABELS: Record<SlackKind, string> = { question: "Question", review: "Ready for review", failed: "Failed", revert_failed: "Revert failed" };
 
 const HEADER_MAX = 150;
 const SECTION_MAX = 3_000;
 const TEXT_MAX = 300;
 
-const labelOf = (item: InboxItem) => (item.card.attention?.kind === "pr_failed" ? "Pull request failed" : LABELS[item.kind as SlackKind]);
+export const labelOf = (item: InboxItem) => (item.card.attention?.kind === "pr_failed" ? "Pull request failed" : LABELS[item.kind as SlackKind]);
 
-function reasonOf(card: BoardCard): string {
+export function reasonOf(card: BoardCard): string {
   const attention = card.attention;
   switch (attention?.kind) {
     case "question":

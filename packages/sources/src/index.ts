@@ -12,3 +12,4 @@ export * from "./slack/blocks";
 export * from "./slack/manifest";
 export * from "./slack/notice";
 export * from "./slack/request";
+export * from "./telegram/notice";
