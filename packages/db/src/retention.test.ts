@@ -22,7 +22,7 @@ import { resolveSlackMessage } from "./slack-messages";
 import { saveSourceConnection } from "./source-connections";
 import { isPruned, JobPruned, loadPrunedJob, pruneDeliveries, retainJob, retentionCandidates } from "./retention";
 import { retryFailedJob } from "./retry-fixture";
-import { jobAttachments, jobs, jobWakes, llmCalls, llmClosedTurns, mcpCalls, prunedJobs, prunedTurns, slackMessages, type SourceConnectionState } from "./schema";
+import { jobAttachments, jobs, jobWakes, llmCalls, llmClosedTurns, mcpCalls, prunedJobs, prunedTurns, slackMessages, telegramMessages, type SourceConnectionState } from "./schema";
 import { jobSpends, spendSummary, turnSpendUsd } from "./spend";
 import { insertEvents } from "./store";
 import { attemptStream, jobStream } from "./streams";
@@ -229,6 +229,7 @@ describeDb("retention on Postgres", () => {
     const liveSpend = (await jobSpends(pg.db, [{ id: c.job, attempt: 1 }])).get(c.job);
     const notifiedAt = new Date();
     await pg.db.insert(slackMessages).values({ id: c.turn.slice(-16), itemKey: ItemKey.parse(`failed:${c.job}#1`), job: c.job, kind: "failed", channel: "D0OWNER", ts: "1700000000.000100", state: "resolved", fingerprint: "f", firstClaimedAt: notifiedAt, claimedAt: notifiedAt, claimedBy: "run-1", updatedAt: notifiedAt });
+    await pg.db.insert(telegramMessages).values({ id: c.turn.slice(-16), itemKey: ItemKey.parse(`failed:${c.job}#1`), job: c.job, kind: "failed", chatId: "-1001", messageId: "100", state: "resolved", fingerprint: "f", firstClaimedAt: notifiedAt, claimedAt: notifiedAt, claimedBy: "run-1", updatedAt: notifiedAt });
     expect(await retainJob(pg.db, c.job, later(8), policy)).toBe("archived");
     const archivedAt = (await row(c.job))!.archivedAt!;
     expect(await retainJob(pg.db, c.job, later(89), policy), "inside the retention, which counts from the archive").toBe("kept");
@@ -238,8 +239,8 @@ describeDb("retention on Postgres", () => {
       select (select count(*) from events where job = ${c.job} or stream = ${`turn:${c.turn}`})
         + (select count(*) from jobs where id = ${c.job}) + (select count(*) from attempts where job = ${c.job}) + (select count(*) from turns where job = ${c.job})
         + (select count(*) from job_wakes where job = ${c.job}) + (select count(*) from llm_calls where turn_id = ${c.turn}) + (select count(*) from llm_closed_turns where turn_id = ${c.turn}) + (select count(*) from mcp_calls where turn_id = ${c.turn})
-        + (select count(*) from slack_messages where job = ${c.job}) as n`);
-    expect(Number(left.rows[0]!.n), "no event, projection row, wake, ledger row or Slack message row of the job is left").toBe(0);
+        + (select count(*) from slack_messages where job = ${c.job}) + (select count(*) from telegram_messages where job = ${c.job}) as n`);
+    expect(Number(left.rows[0]!.n), "no event, projection row, wake, ledger row, Slack message row or Telegram message row of the job is left").toBe(0);
     expect(await pg.db.select().from(prunedTurns).where(eq(prunedTurns.job, c.job))).toEqual([
       expect.objectContaining({ id: c.turn, attempt: 1, n: 1, kind: "start", repo, harness: "claude", model: "claude-test", outcome: "done", costUsd: 0.25, inputTokens: 120, outputTokens: 30, cacheReadTokens: 7, cacheWriteTokens: 2 }),
     ]);
@@ -397,6 +398,6 @@ describeDb("retention on Postgres", () => {
     const { rows } = await pg.db.execute<{ table_name: string }>(sql`
       select distinct table_name from information_schema.columns
       where table_schema = 'public' and column_name ~ '^(job|turn)(_id)?$' and table_name not like 'pruned_%' order by table_name`);
-    expect(rows.map((r) => r.table_name), "a new job- or turn-keyed table needs a delete in pruneJob, then a place in this list").toEqual(["attempts", "events", "job_attachments", "job_wakes", "llm_calls", "llm_closed_turns", "mcp_calls", "merges", "slack_messages", "turns"]);
+    expect(rows.map((r) => r.table_name), "a new job- or turn-keyed table needs a delete in pruneJob, then a place in this list").toEqual(["attempts", "events", "job_attachments", "job_wakes", "llm_calls", "llm_closed_turns", "mcp_calls", "merges", "slack_messages", "telegram_messages", "turns"]);
   });
 });
